@@ -480,6 +480,7 @@ interface AuditState {
   seq: number; // next root to check
   present: boolean; // own slot seen filled
   known: string[]; // this owner's own key fingerprints, as seen by this device
+  waitingSince?: number; // a first check found this device's own key not listed yet (ms): see auditOwnKey
 }
 const emptyAudit = (): AuditState => ({ seq: 0, present: false, known: [] });
 /**
@@ -504,6 +505,12 @@ async function saveAudit(h: string, change: (s: AuditState) => AuditState) {
 export async function auditProgress(email: string): Promise<number> {
   return (await loadAudit(await emailHashOf(email))).seq;
 }
+
+/**
+ * How long a device's first check waits for its own key to be listed before the newest root naming another key (or
+ * none) is an alarm: a key set up or reset moments ago is published within seconds.
+ */
+const OWN_KEY_WAIT_MS = 15 * 60_000;
 
 /** Register one of the owner's own keys on this device (after unlocking it, or after a reset here). */
 export async function rememberOwnKey(email: string, publicKey: string) {
@@ -548,8 +555,17 @@ export async function auditOwnKey(email: string, ownPublicKey: string): Promise<
     }
   }
   if (firstAudit && unrecognized.length) {
-    // The latest root must list a key this device knows is yours; otherwise it's an alarm, not history.
-    if (!lastFp || !s.known.includes(lastFp)) return raise(`alarm:${h}`, { seq: total - 1, listed: lastFp, reason: "unknown_key" });
+    // The latest root must list a key this device knows is yours; otherwise it's an alarm, not history. Unless this
+    // device's key was set up or reset moments ago and its root isn't published yet: the first check then starts over
+    // next time (nothing it read is skipped), and only a key still unlisted after OWN_KEY_WAIT_MS raises the alarm.
+    if (!lastFp || !s.known.includes(lastFp)) {
+      const since = s.waitingSince ?? Date.now();
+      if (Date.now() - since < OWN_KEY_WAIT_MS) {
+        await saveAudit(h, (cur) => ({ seq: 0, present: false, known: cur.known, waitingSince: since }));
+        return null;
+      }
+      return raise(`alarm:${h}`, { seq: total - 1, listed: lastFp, reason: "unknown_key" });
+    }
     const earlier = [...new Set(unrecognized.map((u) => u.fp))];
     return raise(`alarm:${h}`, { seq: unrecognized[0].seq, listed: earlier[0], reason: "review", earlier });
   }

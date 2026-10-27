@@ -7,7 +7,8 @@ import type { VerifiedKey } from "@/lib/key-directory-client";
  * secret and/or a recovery phrase), then stored server-side as ciphertext only.
  * A document is encrypted once with a random AES key (the DEK); the DEK is
  * wrapped to each signer's PUBLIC key. The server never sees any private key or
- * the DEK in the clear.
+ * the DEK in the clear. The one exception is the sender's choice: "Ready now" for a signer new to Attest seals the DEK
+ * to the signer service's delivery key until that signer's own key exists (sealForDelivery, src/lib/delivery.ts).
  */
 
 const subtle = globalThis.crypto.subtle;
@@ -129,6 +130,30 @@ export async function wrapDEKToPublicKey(dek: Uint8Array, key: VerifiedKey): Pro
 export async function unwrapDEKWithPrivateKey(wrappedB64: string, privateKey: CryptoKey): Promise<Uint8Array> {
   const dek = await subtle.decrypt({ name: "RSA-OAEP" }, privateKey, b64decode(wrappedB64) as unknown as BufferSource);
   return new Uint8Array(dek);
+}
+
+/** What a document key sealed for delivery is bound to: the document's SHA-256 and the signer's address. */
+export function deliveryContext(documentSha256: string, email: string): string {
+  return `attest.delivery.v1|${documentSha256.toLowerCase()}|${email.trim().toLowerCase()}`;
+}
+
+/**
+ * "Ready now" for a signer new to Attest: seal the document key to the signer service's delivery key (ECIES: an ephemeral
+ * ECDH P-256 key, HKDF-SHA256 over the shared secret, AES-256-GCM with the context as associated data). The signer
+ * service opens it only to lock the key to that signer's own new key (signer/src/core.ts, deliver), and Attest deletes
+ * this copy then.
+ */
+export async function sealForDelivery(dek: Uint8Array, delivery: { kid: string; publicKey: string }, context: string): Promise<{ v: 1; kid: string; epk: string; iv: string; ct: string }> {
+  const theirs = await subtle.importKey("raw", b64decode(delivery.publicKey) as unknown as BufferSource, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const eph = await subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const epk = new Uint8Array(await subtle.exportKey("raw", eph.publicKey));
+  const shared = await subtle.deriveBits({ name: "ECDH", public: theirs }, eph.privateKey, 256);
+  const hkdf = await subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
+  const info = new TextEncoder().encode(context);
+  const key = await subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: epk as unknown as BufferSource, info: info as unknown as BufferSource }, hkdf, { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+  const iv = randomBytes(12);
+  const ct = await subtle.encrypt({ name: "AES-GCM", iv: iv as unknown as BufferSource, additionalData: info as unknown as BufferSource }, key, dek as unknown as BufferSource);
+  return { v: 1, kid: delivery.kid, epk: b64encode(epk), iv: b64encode(iv), ct: b64encode(ct) };
 }
 
 /**

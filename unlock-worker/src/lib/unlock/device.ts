@@ -141,6 +141,8 @@ export async function checkOwnList(s: DeviceState, signed: SignedDeviceList | nu
   try {
     list = await verifyDeviceList(signed, s.signPublicKey, { account: s.account, minVersion: s.listVersion });
   } catch (e) {
+    // The newest list is another key's: the account's key was reset, which turns every device of the old key off.
+    if (e instanceof DeviceListError && e.problem === "account") throw new DeviceOffError("key reset");
     if (e instanceof DeviceListError && e.problem !== "malformed") await raiseUnlockAlarm(`device list: ${e.message}`).catch(() => {});
     throw e;
   }

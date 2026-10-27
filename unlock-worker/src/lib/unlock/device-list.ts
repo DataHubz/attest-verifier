@@ -93,10 +93,12 @@ export async function signDeviceList(signingKey: CryptoKey, list: DeviceList): P
 export async function verifyDeviceList(signed: SignedDeviceList, signPublicKey: string, opts: { account: string; minVersion?: number }): Promise<DeviceList> {
   const list = parseDeviceList(signed.body);
   if (!list) throw new DeviceListError("malformed", "The device list is malformed.");
+  // A list of another key of the account (the key before a reset, signed by that key's signing key) is checked for what
+  // it is first: it names no device for this key, whoever signed it.
+  if (list.account !== opts.account) throw new DeviceListError("account", "The device list belongs to another key of this account.");
   if (list.signer !== (await sha256Hex(signPublicKey)) || !(await verifyText(signPublicKey, signed.signature, PREFIX + signed.body))) {
     throw new DeviceListError("signature", "The device list isn't signed by this account's signing key.");
   }
-  if (list.account !== opts.account) throw new DeviceListError("account", "The device list belongs to another key of this account.");
   if (opts.minVersion !== undefined && list.version < opts.minVersion) throw new DeviceListError("rollback", `The device list is older (version ${list.version}) than one this device has seen (version ${opts.minVersion}).`);
   return list;
 }
