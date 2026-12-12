@@ -168,6 +168,17 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
   return d;
 }
 
+/**
+ * A signing link's own route, for a party who opened it without signing in: proofs only for the sender of its agreement,
+ * while that party may give the sender their copy back (src/lib/sender-copy.ts).
+ */
+export const signingLinkDirectory = (token: string): DirectorySource => ({
+  proofs: (emailHashes) => postJson<ProofResponse>(`/api/sign/${token}/directory`, { emailHashes, directory: CONTRACT }),
+  refresh: async () => {
+    await fetch(`/api/sign/${token}/directory`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refresh: true }) }).catch(() => {});
+  },
+});
+
 /** The signed-in routes. */
 export const sessionDirectory: DirectorySource = {
   proofs: (emailHashes) => postJson<ProofResponse>("/api/keys/directory", { emailHashes, directory: CONTRACT }),

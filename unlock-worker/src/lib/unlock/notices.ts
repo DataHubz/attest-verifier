@@ -20,12 +20,15 @@ export interface Notice {
 const who = (p: { name: string | null; email: string }) => (p.name && p.name.trim() && !p.name.includes("@") ? `${p.name.trim()} (${p.email})` : p.email);
 const names = (list: string[]) => (list.length <= 2 ? list.join(" and ") : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`);
 const day = (iso?: string) => (iso ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(iso)) : null);
-const link = (agreementId: string) => `/dashboard/agreements?agreement=${encodeURIComponent(agreementId)}`;
+/** An Attest Send delivery, served in an agreement's shape (src/lib/send/unlock.ts): its own page and words. */
+const isDelivery = (id: string) => id.startsWith("dlv_");
+const link = (id: string) => (isDelivery(id) ? `/dashboard/send/${encodeURIComponent(id)}` : `/dashboard/agreements?agreement=${encodeURIComponent(id)}`);
+const canNow = (id: string, people: string) => (isDelivery(id) ? `${people} can open it now.` : `${people} can open and sign it now.`);
 
 const unlockedTag = (agreementId: string, emails: string[]) => `unlocked-${agreementId}-${[...emails].map((e) => e.toLowerCase()).sort().join(",")}`;
 
 export function noticesFor(outcomes: Outcome[], recent: RecentUnlock[], opts: { hideTitles: boolean }): Notice[] {
-  const doc = (title: string) => (opts.hideTitles ? "a document" : `"${title}"`);
+  const doc = (title: string, id: string) => (opts.hideTitles ? (isDelivery(id) ? "a delivery" : "a document") : `"${title}"`);
   const out: Notice[] = [];
   const seen = new Set<string>();
   for (const o of outcomes) {
@@ -34,18 +37,18 @@ export function noticesFor(outcomes: Outcome[], recent: RecentUnlock[], opts: { 
     let n: Notice | null = null;
     if (o.kind === "unlocked") {
       const people = names(o.signers.map(who));
-      n = { title: `Unlocked for ${people}`, body: opts.hideTitles ? `${people} can open and sign it now.` : `${o.title} · ${people} can open and sign it now.`, tag: unlockedTag(o.agreementId, o.signers.map((s) => s.email)), url };
+      n = { title: `Unlocked for ${people}`, body: opts.hideTitles ? canNow(o.agreementId, people) : `${o.title} · ${canNow(o.agreementId, people)}`, tag: unlockedTag(o.agreementId, o.signers.map((s) => s.email)), url };
     } else if (o.kind === "held") {
       const h = o.signers[0];
       const p = who(h);
       const why = h.reason === "reset" ? `${p}'s key was reset${day(h.at) ? ` on ${day(h.at)}` : ""}.` : h.reason === "changed" ? `${p}'s key isn't the one you used before.` : `Your device couldn't confirm when ${p}'s key was set up.`;
-      n = { title: `Check ${p}'s key`, body: `${why} Tap to check and unlock ${doc(o.title)}.`, tag, url };
+      n = { title: `Check ${p}'s key`, body: `${why} Tap to check and unlock ${doc(o.title, o.agreementId)}.`, tag, url };
     } else if (o.kind === "refused") {
-      n = { title: `Didn't unlock ${doc(o.title)}`, body: "Attest's record didn't match your copy. Nothing was shared. Tap for details.", tag, url };
+      n = { title: `Didn't unlock ${doc(o.title, o.agreementId)}`, body: "Attest's record didn't match your copy. Nothing was shared. Tap for details.", tag, url };
     } else if (o.kind === "later" || o.kind === "limit") {
-      n = { title: `Tap to finish unlocking ${doc(o.title)}`, body: o.kind === "limit" ? "This device unlocked many documents in a short time, so the rest wait for you." : "It takes a moment longer than usual. Tap to open Attest, and it finishes there.", tag, url };
+      n = { title: `Tap to finish unlocking ${doc(o.title, o.agreementId)}`, body: o.kind === "limit" ? "This device unlocked many documents in a short time, so the rest wait for you." : "It takes a moment longer than usual. Tap to open Attest, and it finishes there.", tag, url };
     } else if (o.kind === "no_list" || o.kind === "no_copy") {
-      n = { title: `${names(o.signers.map(who))} ${o.signers.length === 1 ? "is" : "are"} ready for ${doc(o.title)}`, body: "Tap to unlock it.", tag, url };
+      n = { title: `${names(o.signers.map(who))} ${o.signers.length === 1 ? "is" : "are"} ready for ${doc(o.title, o.agreementId)}`, body: "Tap to unlock it.", tag, url };
     }
     if (n && !seen.has(tag)) {
       seen.add(tag);
@@ -57,7 +60,7 @@ export function noticesFor(outcomes: Outcome[], recent: RecentUnlock[], opts: { 
     if (seen.has(tag) || seen.has(`unlock-${r.agreementId}`)) continue;
     seen.add(tag);
     const people = names(r.signers);
-    out.push({ title: `Unlocked for ${people}${r.by ? ` by your ${r.by}` : ""}`, body: opts.hideTitles ? `${people} can open and sign it now.` : `${r.title} · ${people} can open and sign it now.`, tag, url: link(r.agreementId) });
+    out.push({ title: `Unlocked for ${people}${r.by ? ` by your ${r.by}` : ""}`, body: opts.hideTitles ? canNow(r.agreementId, people) : `${r.title} · ${canNow(r.agreementId, people)}`, tag, url: link(r.agreementId) });
   }
   return out;
 }
