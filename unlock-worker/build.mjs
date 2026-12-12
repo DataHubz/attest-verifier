@@ -1,6 +1,6 @@
 // Build Attest's unlock worker from this folder: the same source, esbuild 0.28.2 and configuration as Attest's
 // production build, so it gives the same bytes. Prints the version and the SHA-256 to compare with what Attest serves
-// at https://attest.datahubz.com/sw.js and with the anchor on Horizen (see README.md).
+// at https://attest.datahubz.com/sw.js and with the anchor on Base (see README.md).
 //   npm install && node build.mjs [out.js]
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
@@ -20,7 +20,8 @@ const r = await build({
   tsconfig: "tsconfig.json",
   define: {
     "process.env.NODE_ENV": "\"production\"",
-    "process.env.NEXT_PUBLIC_KEY_DIRECTORY_CONTRACT": "\"0x36ec83986e59F2936E6dcbf35ddA239C879d0Bf5\"",
+    "process.env.NEXT_PUBLIC_KEY_DIRECTORY_CONTRACT": "\"0xb215B46EdEEc44Eab4FFf2e7565bB3aCB0aC92a6\"",
+    "process.env.NEXT_PUBLIC_ANCHOR_RPC_URL": "\"https://mainnet.base.org\"",
     "process.env.NEXT_PUBLIC_HORIZEN_RPC_URL": "\"\"",
     "process.env.NEXT_PUBLIC_KEY_DIRECTORY_DEV_SKIP": "\"\""
   },

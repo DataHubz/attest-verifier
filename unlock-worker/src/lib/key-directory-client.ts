@@ -8,9 +8,9 @@ import { migrateLegacyTrustState, trustStore } from "@/lib/trust-store";
  * new signers (src/unlock-sw/sw.ts) run the same checks.
  *
  * Before anything is encrypted to someone, their key must be the one in their slot of a directory root that is
- * published on the AttestKeyDirectory contract, which this code reads straight from Horizen (not from Attest). The
- * root must be the newest one on Horizen, and never older than a root this device already checked, so a replaced key
- * can't come back through an old root. The only way to encrypt to someone is through a VerifiedKey, which only
+ * published on the AttestKeyDirectory contract, which this code reads straight from the chain (not from Attest): Base
+ * since the cutover of 2026-10, Horizen before. The root must be the newest one on that chain, and never older than a
+ * root this device already checked, so a replaced key can't come back through an old root. The only way to encrypt to someone is through a VerifiedKey, which only
  * verifyKeys() creates.
  *
  * And every signed-in browser audits its owner's own slot in every root published since its last check (auditOwnKey):
@@ -19,11 +19,26 @@ import { migrateLegacyTrustState, trustStore } from "@/lib/trust-store";
  * Keys seen before are also pinned on this device: a person's key changing since you last encrypted to them has to be
  * confirmed, and a key a newer one replaced is never taken again.
  *
- * All of this device's trust state lives in IndexedDB (src/lib/trust-store.ts), shared with the service worker.
+ * All of this device's trust state lives in IndexedDB (src/lib/trust-store.ts), shared with the service worker. What
+ * depends on a directory's root numbering (the newest root checked, a withheld root's clock, each owner's audit
+ * position) is kept per directory contract, so roots of a directory on a new chain, numbered again from 0, are never
+ * compared with Horizen's; pins, the keys seen and alarms are the same on every chain.
  */
 
 const CONTRACT = (process.env.NEXT_PUBLIC_KEY_DIRECTORY_CONTRACT ?? "").toLowerCase();
-const RPC = process.env.NEXT_PUBLIC_HORIZEN_RPC_URL || "https://horizen.calderachain.xyz/http";
+/** The directory on Horizen (until the cutover): its trust state keeps the names it had. */
+const HORIZEN_DIRECTORY = "0x36ec83986e59f2936e6dcbf35dda239c879d0bf5";
+const ON_HORIZEN = CONTRACT === HORIZEN_DIRECTORY;
+const RPC = process.env.NEXT_PUBLIC_ANCHOR_RPC_URL || process.env.NEXT_PUBLIC_HORIZEN_RPC_URL || (ON_HORIZEN ? "https://horizen.calderachain.xyz/http" : "https://mainnet.base.org");
+/** The chain the directory is on, as people read it. */
+export const DIRECTORY_CHAIN = ON_HORIZEN ? "Horizen" : "Base";
+/**
+ * The directory this code reads, sent with every request for proofs, ages and audits: Attest answers only for the
+ * directory the client reads (a page or worker from before a move gets "directory_moved", never another chain's roots).
+ */
+export const DIRECTORY_CONTRACT = CONTRACT;
+/** A trust-state name for this directory: Horizen's as it was, another directory's with its contract. */
+const scoped = (name: string) => (ON_HORIZEN || !CONTRACT ? name : `${name}@${CONTRACT}`);
 const SEL_COUNT = "0x06661abd";
 const SEL_ROOT_AT = "0xca2869a0";
 
@@ -33,9 +48,9 @@ export type VerifiedKey = { readonly publicKey: string; readonly fingerprint: st
 
 export class KeyDirectoryError extends Error {}
 /**
- * What Attest answered contradicts Horizen or this device's own record (a key that isn't the one listed, a root that
+ * What Attest answered contradicts the chain or this device's own record (a key that isn't the one listed, a root that
  * isn't the one on chain, a rollback, a root withheld for too long): never a passing condition, and never retried as if
- * it were. Other KeyDirectoryErrors (a root still being published, a directory or Horizen that can't be reached) are.
+ * it were. Other KeyDirectoryErrors (a root still being published, a directory or chain that can't be reached) are.
  */
 export class KeyDirectoryRefusal extends KeyDirectoryError {}
 /** Someone's key differs from the one this device saw for them before. */
@@ -71,18 +86,18 @@ export function keyDirectoryDevSkip(): boolean {
   return process.env.NODE_ENV !== "production" && process.env.NEXT_PUBLIC_KEY_DIRECTORY_DEV_SKIP === "1" && !keyDirectoryEnabled();
 }
 
-// ---- the contract, read directly from Horizen ------------------------------------------
+// ---- the contract, read directly from its chain ---------------------------------------
 
 async function rpc<T>(method: string, params: unknown[]): Promise<T | undefined> {
   const res = await fetch(RPC, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
   const j = (await res.json()) as { result?: T; error?: { message: string } };
-  if (j.error) throw new KeyDirectoryError(`Horizen: ${j.error.message}`);
+  if (j.error) throw new KeyDirectoryError(`${DIRECTORY_CHAIN}: ${j.error.message}`);
   return j.result;
 }
 
 async function ethCall(data: string): Promise<string> {
   const r = await rpc<string>("eth_call", [{ to: CONTRACT, data }, "latest"]);
-  if (!r || r === "0x") throw new KeyDirectoryError("Horizen: no result");
+  if (!r || r === "0x") throw new KeyDirectoryError(`${DIRECTORY_CHAIN}: no result`);
   return r;
 }
 
@@ -107,7 +122,7 @@ export async function chainRootAt(seq: number): Promise<{ root: string; entries:
 
 const ROOT_PUBLISHED = "0x2c9dfae8c3ea3ac9ae0942080a02510233928ddd5d7881aa62fc3a6f26220e0b"; // RootPublished(uint256,bytes32,uint256,uint256)
 /**
- * When root `seq` was published, read from Horizen: the transaction `txHash` (named by Attest) must be a successful
+ * When root `seq` was published, read from the chain: the transaction `txHash` (named by Attest) must be a successful
  * call on the AttestKeyDirectory contract whose RootPublished event is for this seq and the root the contract holds
  * there; its timestamp is the block's. Null when it isn't (or can't be read). Only the contract emits that event, once
  * per seq, so no other transaction can stand in for it.
@@ -138,7 +153,7 @@ export interface ProofResponse {
 /**
  * Attest's directory API. A page uses the signed-in routes; the service worker uses the same answers through requests
  * signed by its device credential (src/lib/unlock/device-api.ts). Nothing it returns is taken on trust: every proof is
- * checked here against a root read from Horizen.
+ * checked here against a root read from the chain.
  */
 export interface DirectorySource {
   proofs(emailHashes: string[]): Promise<ProofResponse>;
@@ -155,7 +170,7 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
 
 /** The signed-in routes. */
 export const sessionDirectory: DirectorySource = {
-  proofs: (emailHashes) => postJson<ProofResponse>("/api/keys/directory", { emailHashes }),
+  proofs: (emailHashes) => postJson<ProofResponse>("/api/keys/directory", { emailHashes, directory: CONTRACT }),
   refresh: async () => {
     await fetch("/api/keys/directory/refresh", { method: "POST" }).catch(() => {});
   },
@@ -217,11 +232,11 @@ export interface DirectoryKey {
   publicKey: string;
 }
 
-/** How long Attest may keep serving an older root than Horizen's newest (with other content) before it's an alarm. */
+/** How long Attest may keep serving an older root than the chain's newest (with other content) before it's an alarm. */
 export const ROOT_WITHHELD_MS = 10 * 60_000;
 
 /**
- * The first root on Horizen after `seq`, up to `newest`, with other content than `root` (null when every one is the
+ * The first root on chain after `seq`, up to `newest`, with other content than `root` (null when every one is the
  * same root: a publication recorded twice). Over 32 roots ahead, the one right after `seq` stands for it.
  */
 async function firstDifferingRoot(seq: number, newest: number, root: string): Promise<number | null> {
@@ -231,26 +246,26 @@ async function firstDifferingRoot(seq: number, newest: number, root: string): Pr
 }
 
 /**
- * How long this device has seen root `seq` on Horizen (the first one after the root Attest serves with other content)
+ * How long this device has seen root `seq` on chain (the first one after the root Attest serves with other content)
  * without Attest serving it or anything newer (0 the first time). Keyed to that root, not to the newest: publishing more
  * roots while withholding it doesn't restart the clock.
  */
 async function directoryLag(seq: number): Promise<number> {
   const s = await store();
   const now = Date.now();
-  const lag = await s.update<{ seq: number; since: number }>("rootLag", (cur) => (cur?.seq === seq ? cur : { seq, since: now }));
+  const lag = await s.update<{ seq: number; since: number }>(scoped("rootLag"), (cur) => (cur?.seq === seq ? cur : { seq, since: now }));
   return now - (lag?.since ?? now);
 }
 
 /** The newest directory root this device has checked (-1 before the first). */
 export async function newestRootChecked(): Promise<number> {
-  return (await (await store()).get<number>("rootSeen")) ?? -1;
+  return (await (await store()).get<number>(scoped("rootSeen"))) ?? -1;
 }
 
 /**
- * Check people's keys against the newest directory root published on Horizen (read from Horizen, never from Attest),
+ * Check people's keys against the newest directory root published on chain (read from the chain, never from Attest),
  * and never a root older than the newest this device has seen. Throws KeyDirectoryError if any key isn't the one
- * published for that person, or if Attest serves an older root than Horizen's newest (raising the alarm when it's a
+ * published for that person, or if Attest serves an older root than the chain's newest (raising the alarm when it's a
  * rollback, or when it lasts). This alone doesn't clear a key for encryption (see verifyKeys).
  */
 export async function directoryKeys(parties: Party[], source: DirectorySource = sessionDirectory): Promise<DirectoryKey[]> {
@@ -273,7 +288,7 @@ export async function directoryKeys(parties: Party[], source: DirectorySource = 
     await raiseDirectoryAlarm(`Attest served root #${data.seq}; this device had checked root #${seenBefore}`);
     throw new KeyDirectoryRefusal("Attest answered with an older key directory root than one this device has already checked. Nothing was shared, and DataHubz was notified.");
   }
-  // The newest root on chain, only. A root Horizen has just taken may not be served for a few seconds while its
+  // The newest root on chain, only. A root the chain has just taken may not be served for a few seconds while its
   // publication completes: wait for it (up to about 12 seconds) rather than call it anything else. After the wait, a
   // served root that every newer root on chain repeats is the newest state and is accepted; an older root than this
   // device checked is a rollback (alarm); a newer root with other content still unserved after ROOT_WITHHELD_MS is
@@ -292,19 +307,19 @@ export async function directoryKeys(parties: Party[], source: DirectorySource = 
     throw new KeyDirectoryRefusal("Attest answered with an older key directory root than one this device has already checked. Nothing was shared, and DataHubz was notified.");
   }
   const onChain = await chainRootAt(data.seq);
-  if (onChain.root !== data.root) throw new KeyDirectoryRefusal("The key directory root doesn't match the one published on Horizen.");
+  if (onChain.root !== data.root) throw new KeyDirectoryRefusal(`The key directory root doesn't match the one published on ${DIRECTORY_CHAIN}.`);
   if (data.seq < newest) {
     const differing = await firstDifferingRoot(data.seq, newest, data.root);
     if (differing !== null) {
       const lag = await directoryLag(differing);
       if (lag > ROOT_WITHHELD_MS) {
-        await raiseDirectoryAlarm(`Horizen holds root #${differing} (and up to #${newest}); Attest has served root #${data.seq} for ${Math.round(lag / 60_000)} minutes since this device saw it`);
-        throw new KeyDirectoryRefusal("Attest isn't serving the newest key directory root published on Horizen. Nothing was shared, and DataHubz was notified.");
+        await raiseDirectoryAlarm(`${DIRECTORY_CHAIN} holds root #${differing} (and up to #${newest}); Attest has served root #${data.seq} for ${Math.round(lag / 60_000)} minutes since this device saw it`);
+        throw new KeyDirectoryRefusal(`Attest isn't serving the newest key directory root published on ${DIRECTORY_CHAIN}. Nothing was shared, and DataHubz was notified.`);
       }
       throw new KeyDirectoryError("Attest's key directory is still publishing a new root. Nothing was shared yet: try again in a minute.");
     }
   }
-  await s.update<number>("rootSeen", (cur) => Math.max(cur ?? -1, data.seq));
+  await s.update<number>(scoped("rootSeen"), (cur) => Math.max(cur ?? -1, data.seq));
   const out: DirectoryKey[] = [];
   for (const p of withHash) {
     const r = data.results.find((x) => x.emailHash === p.h);
@@ -336,7 +351,7 @@ export interface ChangedKey {
 }
 
 /**
- * Check people's keys against the newest directory root on Horizen and this device's pins. Each party is identified by
+ * Check people's keys against the newest directory root on chain and this device's pins. Each party is identified by
  * email or by emailHash (sealed-bid reviewers). Throws KeyDirectoryError if any key isn't the one published for that
  * person, KeyRolledBackError if it is one a newer key replaced on this device, or KeyChangedError if it differs from
  * the key this device pinned (unless `allowChanged`, which returns it in `changed` instead and leaves it out of `keys`).
@@ -377,7 +392,7 @@ export async function pinKeys(keys: VerifiedKey[]) {
 }
 
 /**
- * Check people's keys against the newest directory root published on Horizen. Each party is identified by email or by
+ * Check people's keys against the newest directory root published on chain. Each party is identified by email or by
  * emailHash (sealed-bid reviewers). Throws KeyDirectoryError if any key isn't the one published for that person, or
  * KeyChangedError if it differs from the key this device pinned.
  */
@@ -467,11 +482,22 @@ interface AuditState {
   known: string[]; // this owner's own key fingerprints, as seen by this device
 }
 const emptyAudit = (): AuditState => ({ seq: 0, present: false, known: [] });
+/**
+ * A directory's audit starts at its first root. The owner's keys this device knew from an earlier directory (Horizen's)
+ * are carried over, so the new directory's first roots list keys it already recognizes; whether the slot was filled is
+ * not (the new directory's seed may come before a key set up since).
+ */
+async function startAudit(h: string): Promise<AuditState> {
+  if (ON_HORIZEN || !CONTRACT) return emptyAudit();
+  const earlier = await (await store()).get<AuditState>(`audit:${h}`);
+  return { ...emptyAudit(), known: earlier?.known ?? [] };
+}
 async function loadAudit(h: string): Promise<AuditState> {
-  return (await (await store()).get<AuditState>(`audit:${h}`)) ?? emptyAudit();
+  return (await (await store()).get<AuditState>(scoped(`audit:${h}`))) ?? (await startAudit(h));
 }
 async function saveAudit(h: string, change: (s: AuditState) => AuditState) {
-  await (await store()).update<AuditState>(`audit:${h}`, (cur) => change(cur ?? emptyAudit()));
+  const fresh = await startAudit(h);
+  await (await store()).update<AuditState>(scoped(`audit:${h}`), (cur) => change(cur ?? fresh));
 }
 
 /** How far this device's audit of the owner's slot has got: the next root it will check. */
@@ -487,7 +513,7 @@ export async function rememberOwnKey(email: string, publicKey: string) {
 }
 
 /**
- * Check the owner's own slot in every root published since this device's last check, reading each root from Horizen.
+ * Check the owner's own slot in every root published since this device's last check, reading each root from the chain.
  * Returns an alarm (also stored, and announced with an "attest:key-alarm" event) if any root lists a key for the owner
  * that this device doesn't know as theirs, or drops their key.
  */
@@ -501,7 +527,7 @@ export async function auditOwnKey(email: string, ownPublicKey: string): Promise<
   const total = await chainRootCount();
   let lastFp: string | null = null;
   while (s.seq < total) {
-    const res = await fetch("/api/keys/directory/history", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fromSeq: s.seq }) });
+    const res = await fetch("/api/keys/directory/history", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fromSeq: s.seq, directory: CONTRACT }) });
     if (!res.ok) return null; // try again next time; nothing is marked checked
     const { roots } = (await res.json()) as { roots: { seq: number; root: string; keyFp: string | null; proof: SmtProof }[] };
     if (!roots.length) return null;

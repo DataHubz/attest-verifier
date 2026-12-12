@@ -1,4 +1,4 @@
-import { raiseUnlockAlarm, type DirectorySource, type ProofResponse } from "@/lib/key-directory-client";
+import { DIRECTORY_CONTRACT, raiseUnlockAlarm, type DirectorySource, type ProofResponse } from "@/lib/key-directory-client";
 import type { AgeSource, SlotAge } from "@/lib/key-age";
 import { trustStore } from "@/lib/trust-store";
 import { b64, sha256Hex } from "@/lib/unlock/codec";
@@ -121,12 +121,12 @@ async function json<T>(res: Response): Promise<T> {
 
 /** The key directory, through this device's signed routes (the service worker may have no web session). */
 export const deviceDirectory = (s: DeviceState): DirectorySource => ({
-  proofs: async (emailHashes) => json<ProofResponse>(await deviceFetch(s, "POST", "/api/unlock/directory", { emailHashes })),
+  proofs: async (emailHashes) => json<ProofResponse>(await deviceFetch(s, "POST", "/api/unlock/directory", { emailHashes, directory: DIRECTORY_CONTRACT })),
   refresh: async () => {
     await deviceFetch(s, "POST", "/api/unlock/directory", { refresh: true }).catch(() => null);
   },
 });
-export const deviceAges = (s: DeviceState): AgeSource => async (emailHashes) => (await json<{ ages: SlotAge[] }>(await deviceFetch(s, "POST", "/api/unlock/ages", { emailHashes }))).ages;
+export const deviceAges = (s: DeviceState): AgeSource => async (emailHashes) => (await json<{ ages: SlotAge[] }>(await deviceFetch(s, "POST", "/api/unlock/ages", { emailHashes, directory: DIRECTORY_CONTRACT }))).ages;
 
 // ---- the device list, checked here ------------------------------------------------------------------------------------
 

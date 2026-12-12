@@ -1,10 +1,10 @@
 "use client";
 
 import { smtVerify, type SmtProof } from "@/lib/smt";
-import { chainRootAt, chainRootCount, keyDirectoryDevSkip, keyDirectoryEnabled, rootPublishedAt } from "@/lib/key-directory-client";
+import { chainRootAt, chainRootCount, DIRECTORY_CONTRACT, keyDirectoryDevSkip, keyDirectoryEnabled, rootPublishedAt } from "@/lib/key-directory-client";
 
 /**
- * Whether someone's key was set up or reset in the last 14 days, as the key directory on Horizen shows it (never by a
+ * Whether someone's key was set up or reset in the last 14 days, as the key directory on chain shows it (never by a
  * date Attest supplies). Attest returns, for each person, their slot in the newest root published at least 14 days ago
  * (or the first root) and in the root after it, and where their current key first appears since; this code checks
  * every root against the contract, every slot against its root, and the roots' publishing times from their
@@ -20,7 +20,7 @@ const RECENT_MS = RECENT_KEY_DAYS * 86_400_000;
 
 /**
  * recent false: the key was already listed 14 days ago. new: first listed since, as the address's first key. reset: first
- * listed since, replacing another key. unchecked: what Attest returned couldn't be checked on Horizen.
+ * listed since, replacing another key. unchecked: what Attest returned couldn't be checked on chain.
  */
 export type KeyAge = { recent: false } | { recent: true; kind: "new" | "reset" | "unchecked"; at?: string };
 
@@ -36,7 +36,7 @@ export interface SlotAge {
 async function check(a: SlotAge | undefined, h: string, fp: string, now: number): Promise<KeyAge> {
   const unchecked: KeyAge = { recent: true, kind: "unchecked" };
   if (!a || a.keyFp !== fp || a.before.seq > a.newest) return unchecked;
-  // The newest root Attest counts from must be Horizen's newest (else a root after `before` could be hidden).
+  // The newest root Attest counts from must be the chain's newest (else a root after `before` could be hidden).
   if (a.newest !== (await chainRootCount()) - 1) return unchecked;
   const cutoff = now - RECENT_MS;
   if ((await chainRootAt(a.before.seq)).root !== a.before.root || !(await smtVerify(h, a.before.keyFp, a.before.proof, a.before.root))) return unchecked;
@@ -76,7 +76,7 @@ async function check(a: SlotAge | undefined, h: string, fp: string, now: number)
 /** Where the slot ages come from: the signed-in route by default; the service worker's signed route otherwise. */
 export type AgeSource = (emailHashes: string[]) => Promise<SlotAge[]>;
 export const sessionAges: AgeSource = async (emailHashes) => {
-  const res = await fetch("/api/keys/directory/age", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ emailHashes }) });
+  const res = await fetch("/api/keys/directory/age", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ emailHashes, directory: DIRECTORY_CONTRACT }) });
   return res.ok ? (((await res.json()) as { ages?: SlotAge[] }).ages ?? []) : [];
 };
 
@@ -86,7 +86,7 @@ export function setKeyAgesForTests(fn: typeof agesForTests) {
   agesForTests = fn;
 }
 
-/** The age of each person's current key (by emailHash), checked on Horizen. */
+/** The age of each person's current key (by emailHash), checked on chain. */
 export async function keyAges(parties: { emailHash: string; fingerprint: string }[], source: AgeSource = sessionAges, now = Date.now()): Promise<Map<string, KeyAge>> {
   if (agesForTests) return agesForTests(parties);
   const out = new Map<string, KeyAge>();

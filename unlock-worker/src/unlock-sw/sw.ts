@@ -2,8 +2,8 @@
 /**
  * Attest's unlock worker: the service worker that unlocks documents for a sender's new signers on an enrolled device
  * (design 3.2 C and D). It is small, versioned and built reproducibly (scripts/unlock/build-sw.mjs); each build's
- * SHA-256 is listed in src/lib/unlock/sw-builds.ts and anchored on Horizen, and scripts/unlock/sw-monitor.mjs compares
- * the worker Attest serves with them.
+ * SHA-256 is listed in src/lib/unlock/sw-builds.ts and anchored on the anchoring chain (Base from 1.3.0, Horizen
+ * before), and scripts/unlock/sw-monitor.mjs compares the worker Attest serves with them.
  *
  * It does three things: on a push (whose payload only says "check"), and on a page's "check" message, it runs the same
  * unlock as the pages (src/lib/unlock/device.ts), time-boxed to 15 seconds, then shows what happened. Every push ends
@@ -15,7 +15,7 @@ import { noticesFor, type Notice } from "@/lib/unlock/notices";
 
 declare const self: ServiceWorkerGlobalScope;
 
-export const UNLOCK_WORKER_VERSION = "1.2.0";
+export const UNLOCK_WORKER_VERSION = "1.3.0";
 const RUN_MS = 15_000;
 
 self.addEventListener("install", () => {
