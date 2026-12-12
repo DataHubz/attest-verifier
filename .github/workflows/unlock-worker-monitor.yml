@@ -1,0 +1,31 @@
+# Checks, every 15 minutes, that attest.datahubz.com serves the unlock worker build released last, and that the build is
+# anchored on Base by Attest's platform wallet (unlock-worker/sw-monitor.mjs: plain Node, no dependencies). It runs here,
+# outside Attest's infrastructure, because a hostile build would serve Attest's own pages too. A failed run is the alert.
+#
+# At each release, once the new build is served, set EXPECT to its SHA-256 (Attest's docs/unlock-worker-runbook.md, step 5).
+name: Unlock worker monitor
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Unlock worker 1.5.0, released 2026-12-12.
+  EXPECT: ce9233f994bc21b08d6348d7d4d2e8c1f5c81023c7528441c44f865fbae24e8a
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          sparse-checkout: unlock-worker/sw-monitor.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Served build is the expected one, and anchored on Base
+        run: node unlock-worker/sw-monitor.mjs --expect "$EXPECT"
