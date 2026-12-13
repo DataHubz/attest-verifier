@@ -1,4 +1,5 @@
-// Builds attest-verifier.html: the page (src/page.html), its logic (src/main.js) and the libraries it uses
+// Builds attest-verifier.html: the page (src/page.html), its logic (src/main.js), its text in Spanish and Portuguese
+// (src/ui-text.js), and the libraries it uses
 // (src/libs.mjs, bundled with esbuild from the exact versions in package-lock.json), in one self-contained file.
 // Reproducible: the same sources and lockfile produce the same bytes, so anyone can compare its SHA-256 with a release.
 import { build } from "esbuild";
@@ -83,6 +84,8 @@ const thirdParty = `${notices(libs.metafile)}\n\nInstrument Sans 400 and 600, Je
 const safe = (js) => js.replace(/<\/script/gi, "<\\/script");
 let page = readFileSync("src/page.html", "utf8")
   .replace("/*LIBS*/", () => safe(libs.outputFiles[0].text))
+  // The page's text in Spanish and Portuguese (window.AttestText), read by main.js.
+  .replace("/*TEXT*/", () => safe(readFileSync("src/ui-text.js", "utf8")))
   .replace("/*MAIN*/", () => safe(readFileSync("src/main.js", "utf8")))
   .replace("</html>", () => `<!--\nThird-party software bundled in this file, and its licenses:\n\n${thirdParty}\n-->\n</html>`);
 // Content Security Policy: only the two scripts above run, by hash. A file being checked can't add a script, an

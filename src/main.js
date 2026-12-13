@@ -2,7 +2,7 @@
 // This file's version, and the evidence formats it reads. Every release reads every earlier format, so an
 // older record verifies with any newer verifier; a record in a newer format is reported as such.
 const VERIFIER = {
-  version: "1.7.1",
+  version: "1.8.0",
   formats: { agreement: [1, 2, 3, 4, 5, 6, 7], receipt: [1, 2, 3], certificate: [1, 2, 3], card: [1, 2, 3], proof: [1, 2, 3], analytics: [1, 2, 3] },
   repo: "https://github.com/DataHubz/attest-verifier",
   latest: ["https://attest.datahubz.com/attest-verifier/latest.json", "https://raw.githubusercontent.com/DataHubz/attest-verifier/main/latest.json"],
@@ -63,6 +63,57 @@ const TOPIC = {
 
 const KINDS = { agreement: "Signed agreement", receipt: "Receipt", certificate: "Certificate", card: "Proof Card", proof: "Zero-knowledge proof", analytics: "Attest Analytics" };
 const L = window.AttestLibs;
+
+// ---- Languages --------------------------------------------------------------------------------------
+// The page speaks English, Spanish (Latin American) and Brazilian Portuguese: the visitor's browser language among the
+// three, a switcher at the top, and, once a record is loaded whose completion details name a language (renderer v4),
+// that language, unless the visitor chose one. Every message is written in English here; src/ui-text.js holds its
+// translations (window.AttestText), keyed by the English text, with {name} for each value. A message is kept as its
+// key and values until it is shown, so switching languages shows the same results in the other language without
+// checking anything again. A message with no translation shows in English. Only what is shown changes: no check reads
+// the language.
+const LANGS = ["en", "es", "pt-BR"];
+const UI = (typeof window !== "undefined" && window.AttestText) || {};
+let lang = "en";
+let langChosen = false;
+// The note on a copy of a document that isn't clean: in each language, the words renderer v4 prints on such a copy.
+if (L && L.notCleanNotes && L.notCleanNote) for (const l of LANGS) if (l !== "en" && UI[l]) UI[l][L.notCleanNote] = L.notCleanNotes[l];
+/** A message: its English text, with {name} where each value goes (as text, it reads in the page's language). */
+const msg = (key, vars) => ({ key, vars: vars || {}, toString() { return tr(this); } });
+/** Messages one after another (each in the page's language). */
+const cat = (...parts) => msg(parts.map((_, i) => `{p${i}}`).join(""), Object.fromEntries(parts.map((x, i) => [`p${i}`, x])));
+/** A reason as the start of a sentence: in the page's language, capitalized, and escaped for the page. */
+const sentence = (reason) => ({ sentence: reason, toString() { return tr(this); } });
+/** A reason shown inside a message: in the page's language, and escaped for the page. */
+const reasonText = (reason) => ({ escaped: reason, toString() { return tr(this); } });
+/** Messages joined by a separator. */
+const joined = (parts, sep) => msg(parts.map((_, i) => `{p${i}}`).join(sep), Object.fromEntries(parts.map((x, i) => [`p${i}`, x])));
+/** A message or text in the page's language (text the tables don't name, such as a record's own, stays as it is). */
+function tr(x) {
+  if (x == null) return "";
+  if (x && x.escaped !== undefined) return esc(tr(x.escaped));
+  if (x && x.sentence) {
+    const t = tr(x.sentence);
+    return esc(t.slice(0, 1).toUpperCase() + t.slice(1));
+  }
+  if (typeof x === "object" && typeof x.key === "string") {
+    const tpl = (lang !== "en" && UI[lang] && UI[lang][x.key]) || x.key;
+    return tpl.replace(/\{(\w+)\}/g, (all, k) => (Object.prototype.hasOwnProperty.call(x.vars, k) ? tr(x.vars[k]) : all));
+  }
+  const s = String(x);
+  return (lang !== "en" && UI[lang] && Object.prototype.hasOwnProperty.call(UI[lang], s) && UI[lang][s]) || s;
+}
+/** The visitor's browser language among the three (any Spanish is es, any Portuguese pt-BR), or English. */
+function browserLang() {
+  const tags = typeof navigator !== "undefined" ? (navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language]) : [];
+  for (const t of tags) {
+    const base = String(t || "").toLowerCase().split("-")[0];
+    if (base === "es") return "es";
+    if (base === "pt") return "pt-BR";
+    if (base === "en") return "en";
+  }
+  return "en";
+}
 const $ = (id) => document.getElementById(id);
 const enc = new TextEncoder(), dec = new TextDecoder();
 const hex = (b) => Array.from(new Uint8Array(b)).map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -479,13 +530,14 @@ async function passkeyCheck(e) {
 /** Why a passkey assertion failed, in words: every part that didn't hold. `who` is "signer" or "holder". */
 function passkeyWhy(parts, who = "signer") {
   const why = [];
+  const holder = who === "holder";
   if (!parts.challengeOk) why.push("it signs a different statement than this one");
-  if (!parts.originOk) why.push(`it wasn't made on ${esc(TRUST.webauthn.origin)}`);
+  if (!parts.originOk) why.push(msg("it wasn't made on {origin}", { origin: esc(TRUST.webauthn.origin) }));
   if (!parts.rpOk) why.push("it was made for another site");
-  if (!parts.present || !parts.verified) why.push(`the ${who} wasn't present and verified on their device`);
+  if (!parts.present || !parts.verified) why.push(holder ? "the holder wasn't present and verified on their device" : "the signer wasn't present and verified on their device");
   if (parts.algOk === false) why.push("its key type isn't one this verifier checks");
-  else if (!parts.sigOk) why.push(`the signature doesn't match the ${who}'s passkey`);
-  return why.length ? `The passkey's signature doesn't hold: ${why.join("; ")}.` : "The passkey's signature doesn't hold.";
+  else if (!parts.sigOk) why.push(holder ? "the signature doesn't match the holder's passkey" : "the signature doesn't match the signer's passkey");
+  return why.length ? msg("The passkey's signature doesn't hold: {reasons}.", { reasons: joined(why, "; ") }) : "The passkey's signature doesn't hold.";
 }
 const signerPasskeyCheck = (s) => passkeyCheck({ statement: s.statement, ...s.webauthnAssertion, publicKeySpki: s.passkey.publicKeySpki, alg: s.passkey.alg });
 
@@ -733,7 +785,7 @@ const noteProof = (where, why) => {
   const k = `${where}: ${why}`;
   if (proofProblems.has(k)) return;
   proofProblems.add(k);
-  add("warn", where === "carried" ? "The Horizen proof this file carries doesn't check out, so it wasn't used" : "A Horizen proof from Attest's archive doesn't check out, so it wasn't used", esc(why));
+  add("warn", where === "carried" ? "The Horizen proof this file carries doesn't check out, so it wasn't used" : "A Horizen proof from Attest's archive doesn't check out, so it wasn't used", reasonText(why));
 };
 const archiveCache = new Map();
 /** Proofs from Attest's Horizen archive for (wallet, value) pairs and transactions: a checked proof, "none", or a throw. */
@@ -865,9 +917,9 @@ async function txWallet(chainId, txHash, value, fallbackWallet) {
 
 const viaText = (r) =>
   r.via === "proof"
-    ? `, proven from Horizen's state at block ${r.proof.block}, whose output root Horizen's dispute game #${r.proof.gameIndex} on Base settled`
+    ? msg(", proven from Horizen's state at block {block}, whose output root Horizen's dispute game #{game} on Base settled", { block: r.proof.block, game: r.proof.gameIndex })
     : r.via === "archive"
-      ? `, proven from Horizen's state at block ${r.proof.block} (a proof from Attest's archive, checked here; Horizen's dispute game #${r.proof.gameIndex} on Base settled that block)`
+      ? msg(", proven from Horizen's state at block {block} (a proof from Attest's archive, checked here; Horizen's dispute game #{game} on Base settled that block)", { block: r.proof.block, game: r.proof.gameIndex })
       : "";
 const absentText = (r) => (r && r.via === "archive" ? " Attest's archive of Horizen, which holds a proof of every anchor Attest made there, has none for it: that absence is Attest's statement, not a proof." : "");
 
@@ -884,29 +936,29 @@ async function onChain(label, value, hint = {}) {
     let txRead = true;
     if (hint.txHash != null) {
       const tx = await txWallet(txChain, hint.txHash, value, wallet);
-      if (!tx) { add("bad", `${label}: the transaction its evidence names doesn't anchor it on Attest's registry`, `Transaction ${mono(String(hint.txHash))} on ${chainName(txChain)}`); return null; }
-      if (tx.read && wallet && wallet !== tx.wallet) { add("bad", `${label}: its evidence names a different wallet than the transaction's`, ""); return null; }
+      if (!tx) { add("bad", msg("{label}: the transaction its evidence names doesn't anchor it on Attest's registry", { label }), msg("Transaction {tx} on {chain}", { tx: mono(String(hint.txHash)), chain: chainName(txChain) })); return null; }
+      if (tx.read && wallet && wallet !== tx.wallet) { add("bad", msg("{label}: its evidence names a different wallet than the transaction's", { label }), ""); return null; }
       txRead = tx.read;
       wallet = wallet || tx.wallet;
     }
     const r = await attested(value, wallet, txChain, { txHash: hint.txHash });
     if (!r.anchored) {
-      add(hint.missing || "bad", `${label}: not anchored ${hint.missing === "wait" ? "yet" : "by Attest"}`, (hint.missingDetail || `Value ${mono(String(value))} isn't on Attest's registries${wallet ? ` from wallet ${mono(wallet)}` : ""}.`) + absentText(r));
+      add(hint.missing || "bad", hint.missing === "wait" ? msg("{label}: not anchored yet", { label }) : msg("{label}: not anchored by Attest", { label }), cat(hint.missingDetail || (wallet ? msg("Value {value} isn't on Attest's registries from wallet {wallet}.", { value: mono(String(value)), wallet: mono(wallet) }) : msg("Value {value} isn't on Attest's registries.", { value: mono(String(value)) })), absentText(r)));
       return null;
     }
     if (!r.ok) {
-      add("bad", `${label}: anchored by a wallet that isn't Attest's`, `Wallet ${mono(r.wallet)}: ${esc(r.why)}. Attest's wallets are registered on chain by its registry authority, ${mono(TRUST.authority)}, which this verifier pins.`);
+      add("bad", msg("{label}: anchored by a wallet that isn't Attest's", { label }), msg("Wallet {wallet}: {why}. Attest's wallets are registered on chain by its registry authority, {authority}, which this verifier pins.", { wallet: mono(r.wallet), why: reasonText(r.why), authority: mono(TRUST.authority) }));
       return null;
     }
-    const txPart = isTx(hint.txHash) ? `, transaction ${txLink(hint.txHash, r.chainId)}${txRead ? "" : " (not read: Horizen stopped on November 5, 2026)"}` : "";
+    const txPart = isTx(hint.txHash) ? (txRead ? msg(", transaction {tx}", { tx: txLink(hint.txHash, r.chainId) }) : msg(", transaction {tx} (not read: Horizen stopped on November 5, 2026)", { tx: txLink(hint.txHash, r.chainId) })) : "";
     if (r.proof && r.proof.state === "pending") {
-      add("warn", `${label}: anchored on Horizen, settled on Base after ${when(r.proof.resolvesAt)}`, `${when(r.at)}, by wallet ${mono(r.wallet)}${txPart}. Proven from Horizen's state at block ${r.proof.block}, whose output root is claimed by Horizen's dispute game #${r.proof.gameIndex} on Base: it can be challenged until it resolves, ${when(r.proof.resolvesAt)}. Check again after then.`);
+      add("warn", msg("{label}: anchored on Horizen, settled on Base after {at}", { label, at: when(r.proof.resolvesAt) }), msg("{at}, by wallet {wallet}{tx}. Proven from Horizen's state at block {block}, whose output root is claimed by Horizen's dispute game #{game} on Base: it can be challenged until it resolves, {resolves}. Check again after then.", { at: when(r.at), wallet: mono(r.wallet), tx: txPart, block: r.proof.block, game: r.proof.gameIndex, resolves: when(r.proof.resolvesAt) }));
       return r;
     }
-    add("ok", `${label}: anchored on ${chainName(r.chainId)} by an Attest wallet`, `${when(r.at)}, by wallet ${mono(r.wallet)}${txPart}${viaText(r)}.`);
+    add("ok", msg("{label}: anchored on {chain} by an Attest wallet", { label, chain: chainName(r.chainId) }), msg("{at}, by wallet {wallet}{tx}{via}.", { at: when(r.at), wallet: mono(r.wallet), tx: txPart, via: viaText(r) }));
     return r;
   } catch (e) {
-    add("warn", `${label}: the on-chain check couldn't run here`, `${esc(e.message)}. Check your connection, or enter another public node of Base or Horizen above, then drop the file again.`);
+    add("warn", msg("{label}: the on-chain check couldn't run here", { label }), msg("{error}. Check your connection, or enter another public node of Base or Horizen above, then drop the file again.", { error: esc(e.message) }));
     return null;
   }
 }
@@ -927,7 +979,7 @@ async function foldPath(leaf, path) {
 /** The chain an anchor names, if any, must be one of Attest's: Base, or Horizen for anchors made before it stopped. */
 function onAttestChain(label, a) {
   if (a && a.chainId != null && !CHAINS[Number(a.chainId)]) {
-    add("bad", `${label}: anchored on chain ${esc(a.chainId)}, not on Base or Horizen`, "Attest anchors its records on Base, and anchored them on Horizen until November 5, 2026. A record on another chain, such as a test network, isn't proof.");
+    add("bad", msg("{label}: anchored on chain {chain}, not on Base or Horizen", { label, chain: esc(a.chainId) }), "Attest anchors its records on Base, and anchored them on Horizen until November 5, 2026. A record on another chain, such as a test network, isn't proof.");
     return false;
   }
   return true;
@@ -940,18 +992,18 @@ const anchorChain = (a) => (a && a.chainId != null ? Number(a.chainId) : TRUST.h
  * ({type:"event"}), or a single value ({type:"value"}). `expect` is the fingerprint it must commit to.
  */
 async function checkAnchor(label, a, expect) {
-  if (!a) { add("wait", `${label}: not anchored yet`, "Anchoring follows within minutes. Download the evidence again later to check it on chain."); return null; }
+  if (!a) { add("wait", msg("{label}: not anchored yet", { label }), "Anchoring follows within minutes. Download the evidence again later to check it on chain."); return null; }
   if (!onAttestChain(label, a)) return null;
   const e = String(expect || "").replace(/^0x/, "").toLowerCase();
-  if (!isHex64(e)) { add("bad", `${label}: no valid fingerprint`, ""); return null; }
+  if (!isHex64(e)) { add("bad", msg("{label}: no valid fingerprint", { label }), ""); return null; }
   let value;
   if (a.type === "merkle" || (!a.type && a.receiptId)) {
-    if (typeof a.receiptId !== "string" || !Array.isArray(a.merkleProof)) { add("bad", `${label}: the anchor's Merkle path is missing`, ""); return null; }
+    if (typeof a.receiptId !== "string" || !Array.isArray(a.merkleProof)) { add("bad", msg("{label}: the anchor's Merkle path is missing", { label }), ""); return null; }
     const leaf = await sha256hex(`${a.receiptId}:${e}`);
     value = await foldPath(leaf, a.merkleProof);
-    if (!value || (a.merkleRoot && value !== String(a.merkleRoot).replace(/^0x/, "").toLowerCase())) { add("bad", `${label}: the Merkle path doesn't reach the anchored root`, `Computed ${mono(value || "nothing")}`); return null; }
+    if (!value || (a.merkleRoot && value !== String(a.merkleRoot).replace(/^0x/, "").toLowerCase())) { add("bad", msg("{label}: the Merkle path doesn't reach the anchored root", { label }), msg("Computed {value}", { value: mono(value || "nothing") })); return null; }
   } else if (a.type === "event") {
-    if (a.digest && a.digest !== e) { add("bad", `${label}: the anchored event is for a different fingerprint`, ""); return null; }
+    if (a.digest && a.digest !== e) { add("bad", msg("{label}: the anchored event is for a different fingerprint", { label }), ""); return null; }
     value = await sha256hex(`attest.event.v1|${a.eventId}|${e}`);
   } else value = e;
   return onChain(label, value, { txHash: a.txHash, wallet: a.from, chainId: a.chainId });
@@ -982,7 +1034,7 @@ async function jwsValid(jws, jwk) {
 async function checkIssuerKey(issuer, issuedAt) {
   const doc = (issuer && issuer.didDocument) || {};
   if (!issuer || typeof issuer.did !== "string" || doc.id !== issuer.did) { add("bad", "The issuer's DID document is for a different issuer", ""); return null; }
-  if (!/^did:web:attest\.datahubz\.com:orgs:[a-z0-9-]+$/.test(issuer.did)) { add("bad", "The issuer isn't an Attest organization", `${mono(issuer.did)} isn't a DID Attest issues.`); return null; }
+  if (!/^did:web:attest\.datahubz\.com:orgs:[a-z0-9-]+$/.test(issuer.did)) { add("bad", "The issuer isn't an Attest organization", msg("{did} isn't a DID Attest issues.", { did: mono(issuer.did) })); return null; }
   const vms = Array.isArray(doc.verificationMethod) ? doc.verificationMethod : [];
   const multi = vms.find((m) => m && m.publicKeyMultibase), jwkVm = vms.find((m) => m && m.publicKeyJwk);
   if (!multi || !jwkVm) { add("bad", "The issuer's DID document has no signing key", ""); return null; }
@@ -994,12 +1046,12 @@ async function checkIssuerKey(issuer, issuedAt) {
     const fields = m && typeof m === "object" ? Object.keys(m).filter((k) => !["id", "type", "controller"].includes(k)) : [];
     const sameKey = fields.length === 1 && ((fields[0] === "publicKeyMultibase" && m.publicKeyMultibase === multi.publicKeyMultibase) || (fields[0] === "publicKeyJwk" && canonicalJson(m.publicKeyJwk) === committedJwk));
     const ours = Boolean(m) && typeof m.id === "string" && m.id.startsWith(`${issuer.did}#`) && (m.controller === undefined || m.controller === issuer.did);
-    if (!sameKey || !ours) { add("bad", "The issuer's DID document carries a key Attest didn't commit", `${mono(str(m && m.id))} isn't the key committed on chain for ${mono(issuer.did)}.`); return null; }
+    if (!sameKey || !ours) { add("bad", "The issuer's DID document carries a key Attest didn't commit", msg("{key} isn't the key committed on chain for {did}.", { key: mono(str(m && m.id)), did: mono(issuer.did) })); return null; }
   }
   const k = issuer.keyAnchor || {};
-  const r = await onChain(`The issuer's key, ${issuer.did}`, value, { wallet: k.from, missing: "bad", missingDetail: "Attest commits every issuer's key on chain from the organization's own wallet before its first use. This key isn't committed, so nothing ties it to the issuer." });
+  const r = await onChain(msg("The issuer's key, {did}", { did: issuer.did }), value, { wallet: k.from, missing: "bad", missingDetail: "Attest commits every issuer's key on chain from the organization's own wallet before its first use. This key isn't committed, so nothing ties it to the issuer." });
   if (!r) return null;
-  if (issuedAt && new Date(r.at) > new Date(issuedAt)) add("info", "The issuer's key was committed after this was issued", `Committed ${when(r.at)}, issued ${when(issuedAt)}.`);
+  if (issuedAt && new Date(r.at) > new Date(issuedAt)) add("info", "The issuer's key was committed after this was issued", msg("Committed {committed}, issued {issued}.", { committed: when(r.at), issued: when(issuedAt) }));
   return { doc, wallet: r.wallet, at: r.at };
 }
 
@@ -1015,9 +1067,20 @@ const headline = {
   proof: "Verified: the zero-knowledge proof, what it reveals, and the anchored record it proves against.",
   analytics: "Verified: the sealed figures, the records behind them, and their anchors on the public blockchain.",
 };
+/** What the results area shows (the last check's results, a refusal, or "Checking…"), drawn again when the language changes. */
+let shown = null;
+const keyOf = (x) => (x && typeof x === "object" ? x.key : x);
 function render(kind, title, sub, verified) {
-  if (results.length === 1 && /newer evidence format/.test(results[0].title)) {
-    $("out").innerHTML = `<div class="verdict bad">Not checked: this record is newer than this verifier. Get the latest verifier to check it.</div><div class="card"><div class="row"><span class="icon warn">!</span><div><div class="title">${esc(results[0].title)}</div><div class="detail">${results[0].detail}</div></div></div></div>`;
+  shown = { kind, title, sub, verified };
+  paint();
+}
+function paint() {
+  if (!shown) return;
+  if (shown.refused) { $("out").innerHTML = `<div class="verdict bad">${esc(tr(shown.refused))}</div>`; return; }
+  if (shown.checking) { $("out").innerHTML = `<p class="small">${esc(tr("Checking…"))}</p>`; return; }
+  const { kind, title, sub, verified } = shown;
+  if (results.length === 1 && /newer evidence format/.test(keyOf(results[0].title))) {
+    $("out").innerHTML = `<div class="verdict bad">${esc(tr("Not checked: this record is newer than this verifier. Get the latest verifier to check it."))}</div><div class="card"><div class="row"><span class="icon warn">!</span><div><div class="title">${esc(tr(results[0].title))}</div><div class="detail">${tr(results[0].detail)}</div></div></div></div>`;
     return;
   }
   const failed = results.some((r) => r.state === "bad");
@@ -1031,11 +1094,12 @@ function render(kind, title, sub, verified) {
       : partial
         ? ["partial", "Not fully verified: see the checks marked ! below. Every other check passed."]
         : ["ok", verified || headline[kind] || "Verified."];
+  const detail = (d) => tr(d);
   $("out").innerHTML =
-    `<div class="verdict ${verdict[0]}">${esc(verdict[1])}</div>` +
-    `<h2>${esc(title || KINDS[kind] || "Record")}</h2>${sub ? `<p class="small">${sub}</p>` : ""}` +
-    `<div class="card">${results.map((r) => `<div class="row"><span class="icon ${r.state}">${icon[r.state]}</span><div><div class="title">${esc(r.title)}</div>${r.detail ? `<div class="detail">${r.detail}</div>` : ""}</div></div>`).join("")}</div>` +
-    downloads.map((d, i) => `<p><button type="button" class="link" data-download="${i}">${esc(d.label)}</button></p>`).join("");
+    `<div class="verdict ${verdict[0]}">${esc(tr(verdict[1]))}</div>` +
+    `<h2>${esc(tr(title || KINDS[kind] || "Record"))}</h2>${sub ? `<p class="small">${tr(sub)}</p>` : ""}` +
+    `<div class="card">${results.map((r) => `<div class="row"><span class="icon ${r.state}">${icon[r.state]}</span><div><div class="title">${esc(tr(r.title))}</div>${r.detail ? `<div class="detail">${detail(r.detail)}</div>` : ""}</div></div>`).join("")}</div>` +
+    downloads.map((d, i) => `<p><button type="button" class="link" data-download="${i}">${esc(tr(d.label))}</button></p>`).join("");
   for (const b of $("out").querySelectorAll("button[data-download]")) {
     const d = downloads[Number(b.getAttribute("data-download"))];
     b.addEventListener("click", () => {
@@ -1061,15 +1125,15 @@ async function checkAttachedVerifiers(list) {
     const version = m ? m[1] : "unversioned";
     let r;
     try { r = await attested(await sha256hex(`attest.verifier.v1|${version}|${sha}`), TRUST.platform); } catch (e) {
-      add("warn", "The verifier attached to this file couldn't be checked here", `${esc(e.message)}. Check your connection, or enter another public node of Base or Horizen above, then drop the file again.`);
+      add("warn", "The verifier attached to this file couldn't be checked here", msg("{error}. Check your connection, or enter another public node of Base or Horizen above, then drop the file again.", { error: esc(e.message) }));
       continue;
     }
     if (!r.anchored || !r.ok) {
-      add("bad", "A file attached to this PDF isn't one Attest published", `Its SHA-256 ${mono(sha)} isn't anchored by Attest's platform wallet ${mono(TRUST.platform)}${r.anchored ? `: ${esc(r.why)}` : ""}.${absentText(r)} Don't open it: a changed verifier, or any file a reader can open, can show any result. Check files here, or with a release from ${esc(VERIFIER.repo.replace(/^https:\/\//, ""))}.`);
+      add("bad", "A file attached to this PDF isn't one Attest published", msg("Its SHA-256 {sha} isn't anchored by Attest's platform wallet {wallet}{why}.{absent} Don't open it: a changed verifier, or any file a reader can open, can show any result. Check files here, or with a release from {repo}.", { sha: mono(sha), wallet: mono(TRUST.platform), why: r.anchored ? cat(": ", reasonText(r.why)) : "", absent: absentText(r), repo: esc(VERIFIER.repo.replace(/^https:\/\//, "")) }));
       continue;
     }
-    add("ok", `The verifier attached to this file is Attest's ${version === "unversioned" ? "first build" : `release ${version}`}`, `Its SHA-256 ${mono(sha)} was anchored by Attest's platform wallet on ${chainName(r.chainId)} ${when(r.at)}${viaText(r)}${r.proof && r.proof.state === "pending" ? `, settled on Base after ${when(r.proof.resolvesAt)}` : ""}.`);
-    if (version === "unversioned" || older(version, SAFE_VERIFIER)) add("info", "That verifier has been updated since", `Later releases fix weaknesses found in it (CHANGELOG.md at ${esc(VERIFIER.repo.replace(/^https:\/\//, ""))}). Check this file here, or with the latest release, rather than with the attached copy.`);
+    add("ok", version === "unversioned" ? "The verifier attached to this file is Attest's first build" : msg("The verifier attached to this file is Attest's release {version}", { version }), msg("Its SHA-256 {sha} was anchored by Attest's platform wallet on {chain} {at}{via}{pending}.", { sha: mono(sha), chain: chainName(r.chainId), at: when(r.at), via: viaText(r), pending: r.proof && r.proof.state === "pending" ? msg(", settled on Base after {at}", { at: when(r.proof.resolvesAt) }) : "" }));
+    if (version === "unversioned" || older(version, SAFE_VERIFIER)) add("info", "That verifier has been updated since", msg("Later releases fix weaknesses found in it (CHANGELOG.md at {repo}). Check this file here, or with the latest release, rather than with the attached copy.", { repo: esc(VERIFIER.repo.replace(/^https:\/\//, "")) }));
   }
 }
 
@@ -1105,6 +1169,10 @@ function fromV1(e) {
   };
 }
 
+/** Whether the original document is the one signed, said of a file that carries it ("inside") or of one dropped beside. */
+const originalTitle = (same, inside) =>
+  same ? (inside ? "The original document inside is exactly the one signed" : "The original document is exactly the one signed") : inside ? "The original document inside is not the one signed" : "The original document is not the one signed";
+
 /**
  * Every signer's statement, passkey public key and signature, as Attest commits them in the agreement's anchor:
  * SHA-256 of the JSON array of [lowercase email, statement, public key, alg, authenticatorData, clientDataJSON,
@@ -1136,8 +1204,8 @@ async function verifyAgreement(ev, files) {
     const h = await sha256hex(ss.message);
     const shape = m && (m.kind === "attest.agreement_completion.v1" || m.kind === "attest.agreement_completion.v2") && m.agreementId === id && m.documentSha256 === docSha && Array.isArray(m.signers);
     const sameSigners = shape && m.signers.map((x) => x.email).sort().join("\n") === signers.map((s) => String(s.email).toLowerCase()).sort().join("\n");
-    if (h === stateSha && shape && sameSigners) { state = m; add("ok", "The signed state names this agreement, its document and every signer", `SHA-256 ${mono(h)}`); }
-    else add("bad", "The signed state doesn't match this agreement", h !== stateSha ? `It hashes to ${mono(h)}, not to the anchored ${mono(stateSha || "")}.` : "It names a different agreement, document or set of signers.");
+    if (h === stateSha && shape && sameSigners) { state = m; add("ok", "The signed state names this agreement, its document and every signer", msg("SHA-256 {sha}", { sha: mono(h) })); }
+    else add("bad", "The signed state doesn't match this agreement", h !== stateSha ? msg("It hashes to {sha}, not to the anchored {anchored}.", { sha: mono(h), anchored: mono(stateSha || "") }) : "It names a different agreement, document or set of signers.");
   } else if (ev.legacy && stateSha) {
     add("info", "This older format doesn't carry the signed state's text", "Each signer is checked by their own signed statement instead, and Attest's anchor of the agreement covers every one of them.");
   } else add("bad", "The signed state is missing", "");
@@ -1146,10 +1214,10 @@ async function verifyAgreement(ev, files) {
   const original = files.pdf;
   if (original) {
     const h = await sha256hex(original);
-    add(h === docSha ? "ok" : "bad", h === docSha ? `The original document${files.outer ? " inside" : ""} is exactly the one signed` : `The original document${files.outer ? " inside" : ""} is not the one signed`, `SHA-256 ${mono(h)}`);
-  } else if (files.outer && ev.document && ev.document.file === null && !ev.visibleCopy) add("info", "The document isn't in this certificate", `It stays with the parties, whose signed copy carries it. Its fingerprint is ${mono(docSha)}.`);
+    add(h === docSha ? "ok" : "bad", originalTitle(h === docSha, files.outer), msg("SHA-256 {sha}", { sha: mono(h) }));
+  } else if (files.outer && ev.document && ev.document.file === null && !ev.visibleCopy) add("info", "The document isn't in this certificate", msg("It stays with the parties, whose signed copy carries it. Its fingerprint is {sha}.", { sha: mono(docSha) }));
   else if (files.outer) add("warn", "The original document isn't in this file", "A signed copy carries it as original-document.pdf.");
-  else add("info", "Drop the original document too, to check it is the one signed", `Its fingerprint is ${mono(docSha)}.`);
+  else add("info", "Drop the original document too, to check it is the one signed", msg("Its fingerprint is {sha}.", { sha: mono(docSha) }));
 
   // 3. Each signer: the statement their passkey signed, their entries, and the signature.
   let title = state ? str(state.title) : null;
@@ -1163,23 +1231,23 @@ async function verifyAgreement(ev, files) {
     if (s.statement == null && !s.webauthnAssertion && !s.passkey) {
       // Agreements signed before signers signed with passkeys (September 2026): Attest's anchor of the agreement,
       // checked below, commits to this signer having no passkey signature, so this can't be a stripped one.
-      add("warn", `${who}: no passkey signature`, "Signed in September 2026, before Attest's signers signed with passkeys. Attest's anchored record of the agreement, checked below, is the evidence of this signature.");
+      add("warn", msg("{who}: no passkey signature", { who }), "Signed in September 2026, before Attest's signers signed with passkeys. Attest's anchored record of the agreement, checked below, is the evidence of this signature.");
       continue;
     }
-    if (!st || !s.webauthnAssertion || !s.passkey) { add("bad", `${who}: no signature evidence`, ""); continue; }
+    if (!st || !s.webauthnAssertion || !s.passkey) { add("bad", msg("{who}: no signature evidence", { who }), ""); continue; }
     if (title == null && typeof st.title === "string") title = st.title;
     const inState = state ? state.signers.find((x) => x.email === email) : null;
     if (s.entries != null) {
       const eh = await sha256hex(s.entries);
-      add(eh === s.entriesSha256 ? "ok" : "bad", `${who}: the entries are the ones they signed`, `Entries SHA-256 ${mono(eh)}`);
+      add(eh === s.entriesSha256 ? "ok" : "bad", msg("{who}: the entries are the ones they signed", { who }), msg("Entries SHA-256 {sha}", { sha: mono(eh) }));
     }
     const fields = (st.fieldsSha256 ?? null) === (s.entriesSha256 ?? null) && (!state || (inState && (inState.fieldsSha256 ?? null) === (st.fieldsSha256 ?? null)));
     const named = st.agreementId === id && st.documentSha256 === docSha && st.signer === email && st.title === title && fields && (!state || (inState && st.signedAt === inState.signedAt));
-    add(named ? "ok" : "bad", `${who}: the signed statement names this agreement, its document${s.entriesSha256 ? ", their entries" : ""} and this signer`, esc(str(st.statement)));
+    add(named ? "ok" : "bad", s.entriesSha256 ? msg("{who}: the signed statement names this agreement, its document, their entries and this signer", { who }) : msg("{who}: the signed statement names this agreement, its document and this signer", { who }), esc(str(st.statement)));
     try {
       const w = await signerPasskeyCheck(s);
-      add(w.ok ? "ok" : "bad", `${who}: passkey signature valid`, w.ok ? `Signed ${when(st.signedAt)} on ${esc(TRUST.webauthn.origin)}, with the signer present and verified on their device` : passkeyWhy(w.parts));
-    } catch (e) { add("bad", `${who}: passkey signature could not be checked`, esc(e.message)); }
+      add(w.ok ? "ok" : "bad", msg("{who}: passkey signature valid", { who }), w.ok ? msg("Signed {at} on {origin}, with the signer present and verified on their device", { at: when(st.signedAt), origin: esc(TRUST.webauthn.origin) }) : passkeyWhy(w.parts));
+    } catch (e) { add("bad", msg("{who}: passkey signature could not be checked", { who }), esc(e.message)); }
   }
 
   // 4. The anchors: the signed state's receipt (when it was recorded, and by which Attest wallet), then Attest's
@@ -1192,8 +1260,8 @@ async function verifyAgreement(ev, files) {
     if (an && onAttestChain("The signed state", an) && isTx(an.txHash)) {
       let tx = null;
       try { tx = await txWallet(anchorChain(an), an.txHash, null, null); wallet = tx && tx.wallet; } catch (e) { add("warn", "The anchoring transaction couldn't be read here", esc(e.message)); }
-      if (tx && !tx.read && wallet) add("info", "The anchoring transaction wasn't read", `Horizen stopped on November 5, 2026: its wallet ${mono(wallet)} comes from the Horizen proof of the anchor, checked below.`);
-      if (!wallet) add("bad", "The anchoring transaction isn't an anchor on Attest's registry", `Transaction ${mono(an.txHash)}`);
+      if (tx && !tx.read && wallet) add("info", "The anchoring transaction wasn't read", msg("Horizen stopped on November 5, 2026: its wallet {wallet} comes from the Horizen proof of the anchor, checked below.", { wallet: mono(wallet) }));
+      if (!wallet) add("bad", "The anchoring transaction isn't an anchor on Attest's registry", msg("Transaction {tx}", { tx: mono(an.txHash) }));
     } else if (!an) add("wait", "The signed state isn't anchored yet", "Anchoring follows within minutes.");
   } else if (an && an.merkleRoot) {
     const r = await checkAnchor("The signed state", { ...an, type: "merkle" }, stateSha);
@@ -1216,13 +1284,13 @@ async function verifyAgreement(ev, files) {
   // 6. Zero-knowledge proofs about this agreement
   for (const p of ev.proofs || []) {
     if (!p || !p.proof) continue;
-    await checkAgreementProof({ ...p, revealed: p.revealed || {} }, p.root || null, `Proof ${str(p.id)}`);
+    await checkAgreementProof({ ...p, revealed: p.revealed || {} }, p.root || null, msg("Proof {id}", { id: str(p.id) }));
   }
   const done = state ? state.signers.map((x) => x.signedAt).filter(Boolean).sort().pop() : null;
   render(
     "agreement",
     title || "Signed agreement",
-    [names.length ? `Signed by ${esc(names.join(", "))}` : "", done ? `completed ${when(done)}` : "", stateAt || agreementAt ? `anchored ${when(stateAt || agreementAt)}` : ""].filter(Boolean).join(" · "),
+    joined([names.length ? msg("Signed by {names}", { names: esc(names.join(", ")) }) : "", done ? msg("completed {at}", { at: when(done) }) : "", stateAt || agreementAt ? msg("anchored {at}", { at: when(stateAt || agreementAt) }) : ""].filter(Boolean), " · "),
     original ? null : "Verified: every signer's passkey signature and entries, and Attest's record of the agreement, anchored on the public blockchain. Drop the original document too, to check it is the one signed.",
   );
 }
@@ -1235,7 +1303,7 @@ async function verifyAgreement(ev, files) {
 async function checkVisiblePages(ev, files, id, wallet) {
   const v = ev.visibleCopy;
   if (!files.outer) {
-    if (v && isHex64(v.sha256)) add("info", "Drop the signed PDF itself to check the pages you see", `Its visible pages have SHA-256 ${mono(v.sha256)}.`);
+    if (v && isHex64(v.sha256)) add("info", "Drop the signed PDF itself to check the pages you see", msg("Its visible pages have SHA-256 {sha}.", { sha: mono(v.sha256) }));
     return;
   }
   if (!v) {
@@ -1247,7 +1315,7 @@ async function checkVisiblePages(ev, files, id, wallet) {
   if (!(Number.isInteger(len) && len > 0 && len < files.outer.length) || (v.variant !== "full" && v.variant !== "pages")) { add("bad", "The pages you see are not the signed copy", "The file's structure doesn't match its evidence."); return; }
   const pages = files.outer.subarray(0, len);
   const h = await sha256hex(pages);
-  if (h !== v.sha256) { add("bad", "The pages you see have been changed", `The visible pages hash to ${mono(h)}, not to the signed copy's ${mono(String(v.sha256))}.`); return; }
+  if (h !== v.sha256) { add("bad", "The pages you see have been changed", msg("The visible pages hash to {sha}, not to the signed copy's {expected}.", { sha: mono(h), expected: mono(String(v.sha256)) })); return; }
   let anchored = null;
   if (wallet) {
     anchored = await onChain("The pages you see", await sha256hex(`attest.signed_copy.v1|${id}|${v.variant}|${h}`), {
@@ -1257,11 +1325,11 @@ async function checkVisiblePages(ev, files, id, wallet) {
     });
   } else add("bad", "The pages' anchor couldn't be checked", "The agreement's own anchor didn't check out, so there is no Attest wallet to check the pages against.");
   if (files.structure && !files.structure.ok) {
-    add("bad", "Something was added to this file after Attest sealed it", `${esc(files.structure.why[0].toUpperCase() + files.structure.why.slice(1))}. A PDF reader shows additions like this on top of the signed pages.${anchored ? " The signed pages themselves are intact: you can save them exactly as they were sealed." : ""}`);
+    add("bad", "Something was added to this file after Attest sealed it", anchored ? msg("{why}. A PDF reader shows additions like this on top of the signed pages. The signed pages themselves are intact: you can save them exactly as they were sealed.", { why: sentence(files.structure.why) }) : msg("{why}. A PDF reader shows additions like this on top of the signed pages.", { why: sentence(files.structure.why) }));
     if (anchored) downloads.push({ label: "Save the signed pages exactly as sealed", name: `${id}-signed-pages.pdf`, type: "application/pdf", bytes: pages });
     return;
   }
-  if (anchored) add("ok", "The pages you see are the copy sealed when the agreement completed", `${v.variant === "pages" ? "The signed pages, without certificate pages" : "The signed pages with their certificate pages"}: SHA-256 ${mono(h)}. Nothing follows them but the evidence, the original document and this verifier, attached as files.`);
+  if (anchored) add("ok", "The pages you see are the copy sealed when the agreement completed", msg("{what}: SHA-256 {sha}. Nothing follows them but the evidence, the original document and this verifier, attached as files.", { what: v.variant === "pages" ? "The signed pages, without certificate pages" : "The signed pages with their certificate pages", sha: mono(h) }));
 }
 
 // ===================================================================================== agreements, v5
@@ -1271,13 +1339,24 @@ async function checkVisiblePages(ev, files, id, wallet) {
  * copy can't change renderer.
  */
 const RENDERER_OF_FORMAT = { 5: "attest.render.v2", 6: "attest.render.v3" };
-/** v7 (anchors on Base, and a Horizen proof) names no renderer of its own: the anchored details name v2 or v3. */
+/**
+ * Renderer v4 (renderer v3's pages in the agreement's language) came after evidence v7: its copies are only ever v7, and
+ * a v5 or v6 record that names it fails (its renderer must be its format's).
+ */
+const RENDERER_V4 = "attest.render.v4";
+/** v7 (anchors on Base, and a Horizen proof) names no renderer of its own: the anchored details name v2, v3 or v4. */
 function rendererOfEvidence(ev, format) {
   if (format < 7) return RENDERER_OF_FORMAT[format];
   let d = null;
   try { d = JSON.parse(ev.details); } catch {}
-  return d && Object.values(RENDERER_OF_FORMAT).includes(d.renderer) ? d.renderer : null;
+  return d && [...Object.values(RENDERER_OF_FORMAT), RENDERER_V4].includes(d.renderer) ? d.renderer : null;
 }
+/**
+ * The language the details name for the pages: renderer v4's details may name "en", "es" or "pt-BR" (none is English);
+ * any other value, or a language in the details of renderer v2 or v3 (which print only English and never record one),
+ * doesn't match what Attest anchors.
+ */
+const detailsLocaleOk = (d) => (d.renderer === RENDERER_V4 ? d.locale === undefined || LANGS.includes(d.locale) : !Object.prototype.hasOwnProperty.call(d, "locale"));
 
 /**
  * Protocol v5 (agreement evidence v5 and v6): statements v3 name each signer by a salted commitment, never an email;
@@ -1313,8 +1392,8 @@ async function verifyAgreementV5(ev, files, format) {
         if (!x || typeof s.statement !== "string" || x.statementSha256 !== (await sha256hex(s.statement))) { shape = false; break; }
       }
     }
-    if (h === stateSha && shape) { state = m; add("ok", "The signed state names this agreement, its document and every signer's statement", `SHA-256 ${mono(h)}`); }
-    else add("bad", "The signed state doesn't match this agreement", h !== stateSha ? `It hashes to ${mono(h)}, not to the anchored ${mono(stateSha || "")}.` : "It names a different agreement, document, set of signers or statements.");
+    if (h === stateSha && shape) { state = m; add("ok", "The signed state names this agreement, its document and every signer's statement", msg("SHA-256 {sha}", { sha: mono(h) })); }
+    else add("bad", "The signed state doesn't match this agreement", h !== stateSha ? msg("It hashes to {sha}, not to the anchored {anchored}.", { sha: mono(h), anchored: mono(stateSha || "") }) : "It names a different agreement, document, set of signers or statements.");
   } else add("bad", "The signed state is missing", "");
   const title = state ? str(state.title) : null;
 
@@ -1323,8 +1402,10 @@ async function verifyAgreementV5(ev, files, format) {
   try { details = JSON.parse(ev.details); } catch {}
   const detailsSha = await sha256hex(ev.details);
   const commitments = signers.map((s) => s.commitment).sort().join("\n");
-  const detailsOk = details && canonicalJson(details) === ev.details && isHex64(details.trailSha256) && details.renderer === renderer && Array.isArray(details.signers) && [...details.signers].sort().join("\n") === commitments && Array.isArray(details.fields) && details.fields.every((f) => Array.isArray(f) && f.length === 8 && details.signers.includes(f[7]));
+  const detailsOk = details && canonicalJson(details) === ev.details && isHex64(details.trailSha256) && details.renderer === renderer && detailsLocaleOk(details) && Array.isArray(details.signers) && [...details.signers].sort().join("\n") === commitments && Array.isArray(details.fields) && details.fields.every((f) => Array.isArray(f) && f.length === 8 && details.signers.includes(f[7]));
   if (!detailsOk) add("bad", "The completion details don't match this agreement", "They name other signers, or aren't in the form Attest anchors.");
+  // Pages printed in Spanish or Portuguese (renderer v4): this page follows their language, unless the visitor chose one.
+  if (detailsOk && typeof details.locale === "string") recordLang(details.locale);
   // The audit trail, which the details name by its SHA-256 (a signed copy carries it; the certificate doesn't).
   let trail = null;
   if (detailsOk && typeof ev.trail === "string") {
@@ -1336,10 +1417,10 @@ async function verifyAgreementV5(ev, files, format) {
   const original = files.pdf;
   if (original) {
     const h = await sha256hex(original);
-    add(h === docSha ? "ok" : "bad", h === docSha ? `The original document${files.outer ? " inside" : ""} is exactly the one signed` : `The original document${files.outer ? " inside" : ""} is not the one signed`, `SHA-256 ${mono(h)}`);
-  } else if (files.outer && certificate) add("info", "The document isn't in this certificate", `It stays with the parties, whose signed copy carries it. Its fingerprint is ${mono(docSha)}.`);
+    add(h === docSha ? "ok" : "bad", originalTitle(h === docSha, files.outer), msg("SHA-256 {sha}", { sha: mono(h) }));
+  } else if (files.outer && certificate) add("info", "The document isn't in this certificate", msg("It stays with the parties, whose signed copy carries it. Its fingerprint is {sha}.", { sha: mono(docSha) }));
   else if (files.outer) add("warn", "The original document isn't in this file", "A signed copy carries it as original-document.pdf.");
-  else add("info", "Drop the original document too, to check it is the one signed", `Its fingerprint is ${mono(docSha)}.`);
+  else add("info", "Drop the original document too, to check it is the one signed", msg("Its fingerprint is {sha}.", { sha: mono(docSha) }));
 
   // 4. Each signer: their statement (v3), their entries and where they appear, and their passkey signature.
   const names = [];
@@ -1349,11 +1430,11 @@ async function verifyAgreementV5(ev, files, format) {
     const st = statementOf.get(s);
     const who = st && typeof st.name === "string" && st.name ? st.name : "A signer";
     names.push(who);
-    if (!st || !s.webauthnAssertion || !s.passkey || !isHex64(s.commitment)) { add("bad", `${who}: no signature evidence`, ""); continue; }
+    if (!st || !s.webauthnAssertion || !s.passkey || !isHex64(s.commitment)) { add("bad", msg("{who}: no signature evidence", { who }), ""); continue; }
     const inState = state ? state.signers.find((x) => x.signer === s.commitment) : null;
     if (s.entries != null) {
       const eh = await sha256hex(s.entries);
-      add(eh === s.entriesSha256 ? "ok" : "bad", `${who}: the entries are the ones they signed`, `Entries SHA-256 ${mono(eh)}`);
+      add(eh === s.entriesSha256 ? "ok" : "bad", msg("{who}: the entries are the ones they signed", { who }), msg("Entries SHA-256 {sha}", { sha: mono(eh) }));
       try { for (const [fid, , value] of JSON.parse(s.entries)) entries[fid] = value; } catch { entriesComplete = false; }
     } else if (s.entriesSha256) entriesComplete = false;
     // Where their entries appear: the layout their statement signed is their fields in the anchored details.
@@ -1361,11 +1442,11 @@ async function verifyAgreementV5(ev, files, format) {
     const layoutOk = mine && st.layoutSha256 === (await sha256hex(JSON.stringify(mine)));
     const fields = (st.fieldsSha256 ?? null) === (s.entriesSha256 ?? null) && (!state || (inState && (inState.fieldsSha256 ?? null) === (st.fieldsSha256 ?? null)));
     const named = st.v === 3 && st.agreementId === id && st.documentSha256 === docSha && st.signer === s.commitment && st.title === title && fields && layoutOk && (!state || (inState && st.signedAt === inState.signedAt));
-    add(named ? "ok" : "bad", `${who}: the signed statement names this agreement, its document${s.entriesSha256 ? ", their entries and where they appear" : ""}`, `${esc(str(st.statement))}${st.encryptionKey ? " It also commits to their own encryption key." : ""} No email appears in it: the signer is named by a salted commitment.`);
+    add(named ? "ok" : "bad", s.entriesSha256 ? msg("{who}: the signed statement names this agreement, its document, their entries and where they appear", { who }) : msg("{who}: the signed statement names this agreement, its document", { who }), cat(esc(str(st.statement)), st.encryptionKey ? " It also commits to their own encryption key." : "", " No email appears in it: the signer is named by a salted commitment."));
     try {
       const w = await signerPasskeyCheck(s);
-      add(w.ok ? "ok" : "bad", `${who}: passkey signature valid`, w.ok ? `Signed ${when(st.signedAt)} on ${esc(TRUST.webauthn.origin)}, with the signer present and verified on their device` : passkeyWhy(w.parts));
-    } catch (e) { add("bad", `${who}: passkey signature could not be checked`, esc(e.message)); }
+      add(w.ok ? "ok" : "bad", msg("{who}: passkey signature valid", { who }), w.ok ? msg("Signed {at} on {origin}, with the signer present and verified on their device", { at: when(st.signedAt), origin: esc(TRUST.webauthn.origin) }) : passkeyWhy(w.parts));
+    } catch (e) { add("bad", msg("{who}: passkey signature could not be checked", { who }), esc(e.message)); }
   }
 
   // v7: the chain the pages name (visibleCopy.chainId), which must be Base or Horizen and, once the signed state is
@@ -1373,8 +1454,8 @@ async function verifyAgreementV5(ev, files, format) {
   let pagesChain = null;
   if (format >= 7 && ev.visibleCopy) {
     pagesChain = Number(ev.visibleCopy.chainId);
-    if (!CHAINS[pagesChain]) { add("bad", "The pages name a chain Attest doesn't anchor on", `Chain ${esc(ev.visibleCopy.chainId)}: Attest anchors on Base, and anchored on Horizen until November 5, 2026.`); pagesChain = null; }
-    else if (ev.anchor && anchorChain(ev.anchor) !== pagesChain) { add("bad", "The pages name another chain than the signed state's anchor", `The pages name ${chainName(pagesChain)}; the anchor is on ${chainName(anchorChain(ev.anchor))}.`); pagesChain = null; }
+    if (!CHAINS[pagesChain]) { add("bad", "The pages name a chain Attest doesn't anchor on", msg("Chain {chain}: Attest anchors on Base, and anchored on Horizen until November 5, 2026.", { chain: esc(ev.visibleCopy.chainId) })); pagesChain = null; }
+    else if (ev.anchor && anchorChain(ev.anchor) !== pagesChain) { add("bad", "The pages name another chain than the signed state's anchor", msg("The pages name {pages}; the anchor is on {anchor}.", { pages: chainName(pagesChain), anchor: chainName(anchorChain(ev.anchor)) })); pagesChain = null; }
   }
 
   // 5. The anchors: the signed state's receipt, then Attest's agreement anchor v2 (signatures and details).
@@ -1400,24 +1481,32 @@ async function verifyAgreementV5(ev, files, format) {
 
   // 6. The visible pages, re-made here from what was signed.
   const notClean = files.outer ? await checkVisiblePagesV5(ev, files, { renderer, id, title, stateSha, anchorTx, anchorChainId: format >= 7 ? pagesChain : undefined, wallet, details: detailsOk ? details : null, trail, signers, statementOf, state, entries, entriesComplete, original }) : false;
-  if (!files.outer && ev.visibleCopy && isHex64(ev.visibleCopy.sha256)) add("info", "Drop the signed PDF itself to check the pages you see", `Its visible pages have SHA-256 ${mono(ev.visibleCopy.sha256)}.`);
+  if (!files.outer && ev.visibleCopy && isHex64(ev.visibleCopy.sha256)) add("info", "Drop the signed PDF itself to check the pages you see", msg("Its visible pages have SHA-256 {sha}.", { sha: mono(ev.visibleCopy.sha256) }));
 
   // 7. Zero-knowledge proofs about this agreement.
   for (const p of ev.proofs || []) {
     if (!p || !p.proof) continue;
-    await checkAgreementProof({ ...p, revealed: p.revealed || {} }, p.root || null, `Proof ${str(p.id)}`);
+    await checkAgreementProof({ ...p, revealed: p.revealed || {} }, p.root || null, msg("Proof {id}", { id: str(p.id) }));
   }
   const code = detailsOk && typeof details.verifyCode === "string" && /^[0-9A-Z]{8}$/.test(details.verifyCode) ? `ATT-${details.verifyCode.slice(0, 4)}-${details.verifyCode.slice(4)}` : null;
   render(
     "agreement",
     title || "Signed agreement",
-    [names.length ? `Signed by ${esc(names.join(", "))}` : "", detailsOk ? `completed ${when(details.completedAt)}` : "", code ? `verification code ${esc(code)}` : "", stateAt || agreementAt ? `anchored ${when(stateAt || agreementAt)}` : ""].filter(Boolean).join(" · "),
-    certificate && files.outer ? "Verified: this certificate's pages, re-made here from what was signed, every signer's passkey signature, and Attest's record of the agreement, anchored on the public blockchain." : original ? (files.outer ? (notClean ? `Verified: the document as signed (attached to this copy), every signer's passkey signature and entries, and Attest's record of the agreement, anchored on the public blockchain. This copy's pages were re-made here from what was signed. ${L.notCleanNote}` : "Verified: the pages you see, re-made here from what was signed, the document, every signer's passkey signature and entries, and Attest's record of the agreement, anchored on the public blockchain.") : null) : "Verified: every signer's passkey signature and entries, and Attest's record of the agreement, anchored on the public blockchain. Drop the original document too, to check it is the one signed.",
+    joined([names.length ? msg("Signed by {names}", { names: esc(names.join(", ")) }) : "", detailsOk ? msg("completed {at}", { at: when(details.completedAt) }) : "", code ? msg("verification code {code}", { code: esc(code) }) : "", stateAt || agreementAt ? msg("anchored {at}", { at: when(stateAt || agreementAt) }) : ""].filter(Boolean), " · "),
+    certificate && files.outer ? "Verified: this certificate's pages, re-made here from what was signed, every signer's passkey signature, and Attest's record of the agreement, anchored on the public blockchain." : original ? (files.outer ? (notClean ? msg("Verified: the document as signed (attached to this copy), every signer's passkey signature and entries, and Attest's record of the agreement, anchored on the public blockchain. This copy's pages were re-made here from what was signed. {note}", { note: notCleanNote() }) : "Verified: the pages you see, re-made here from what was signed, the document, every signer's passkey signature and entries, and Attest's record of the agreement, anchored on the public blockchain.") : null) : "Verified: every signer's passkey signature and entries, and Attest's record of the agreement, anchored on the public blockchain. Drop the original document too, to check it is the one signed.",
   );
 }
 
+/** How a signed copy's pages were re-made here. */
+const remadeFrom = (variant, renderer) =>
+  variant === "full"
+    ? msg("Re-made here, byte for byte, from the original document, every signer's entries in the places their statements name, and Attest's anchored details and audit trail, with the certificate pages (renderer {renderer}). Nothing follows them but the evidence, the original document and this verifier, attached as files.", { renderer })
+    : msg("Re-made here, byte for byte, from the original document, every signer's entries in the places their statements name, and Attest's anchored details (renderer {renderer}). Nothing follows them but the evidence, the original document and this verifier, attached as files.", { renderer });
+/** The note a copy of a document that isn't clean carries (shown in the page's language, in renderer v4's own words). */
+const notCleanNote = () => (L && L.notCleanNote) || "";
+
 /**
- * A v5 or v6 signed copy's visible pages must be exactly what its renderer (v2 or v3) makes from the original
+ * A v5 or v6 signed copy's visible pages must be exactly what its renderer (v2, v3 or v4) makes from the original
  * document, the completion details, every signer's entries and name, the signed state and its anchor transaction. A
  * party's browser made them when it sealed the copy; this page makes them again and compares every byte. Returns
  * whether the document isn't clean for renderer v3 (its copy's pages may look different in some PDF readers).
@@ -1431,7 +1520,7 @@ async function checkVisiblePagesV5(ev, files, c) {
   const remake = L.renderers && L.renderers[c.renderer];
   const needs = certificate ? null : !c.original ? "The original document isn't in this file." : !c.entriesComplete ? "A signer's entries are missing from the evidence." : v.variant === "full" && !c.trail ? "The audit trail isn't in the evidence." : null;
   // A v5 signed copy always carries what re-making its pages needs: without it, the file was changed.
-  if (needs) { add("bad", "The pages you see can't be re-made from this file's evidence", `${needs} A ${v.variant === "pages" ? "signed pages copy" : "signed copy"} always carries it, so this file was changed.`); return; }
+  if (needs) { add("bad", "The pages you see can't be re-made from this file's evidence", cat(needs, v.variant === "pages" ? " A signed pages copy always carries it, so this file was changed." : " A signed copy always carries it, so this file was changed.")); return; }
   if (c.anchorChainId === null) { add("bad", "The pages you see can't be re-made from this file's evidence", "The chain they name isn't the signed state's anchor chain."); return; }
   if (!c.details || !c.state || !c.anchorTx || !remake) {
     add("warn", "The pages you see couldn't be re-made here", !c.anchorTx ? "The signed state's anchor transaction didn't check out." : "The signed state or the completion details didn't check out.");
@@ -1462,23 +1551,23 @@ async function checkVisiblePagesV5(ev, files, c) {
     return;
   }
   if (files.structure && !files.structure.ok) {
-    add("bad", "Something was added to this file after Attest sealed it", `${esc(files.structure.why[0].toUpperCase() + files.structure.why.slice(1))}. A PDF reader shows additions like this on top of the signed pages. The signed pages themselves are intact: you can save them exactly as they were signed.`);
+    add("bad", "Something was added to this file after Attest sealed it", msg("{why}. A PDF reader shows additions like this on top of the signed pages. The signed pages themselves are intact: you can save them exactly as they were signed.", { why: sentence(files.structure.why) }));
     downloads.push({ label: "Save the signed pages exactly as signed", name: `${c.id}-signed-pages.pdf`, type: "application/pdf", bytes: pages });
     return;
   }
   if (certificate) {
-    add("ok", "The pages you see are exactly Attest's certificate of this agreement", `Re-made here, byte for byte, from every signer's signed statement, the signed state and Attest's anchored details (renderer ${c.renderer}). Nothing follows them but the evidence and this verifier, attached as files.`);
+    add("ok", "The pages you see are exactly Attest's certificate of this agreement", msg("Re-made here, byte for byte, from every signer's signed statement, the signed state and Attest's anchored details (renderer {renderer}). Nothing follows them but the evidence and this verifier, attached as files.", { renderer: c.renderer }));
     return;
   }
   // A document renderer v3's check finds not clean: its copy was made with the best protection v3 can give, and says so.
   const check = L.cleanCheck && L.cleanCheck[c.renderer];
   const notClean = check ? !(await check(c.original).catch(() => false)) : false;
   if (notClean) {
-    add("ok", "This copy's pages are exactly the ones Attest made from what was signed", `Re-made here, byte for byte, from the original document, every signer's entries in the places their statements name, and Attest's anchored details${v.variant === "full" ? " and audit trail, with the certificate pages" : ""} (renderer ${c.renderer}). Nothing follows them but the evidence, the original document and this verifier, attached as files.`);
-    add("info", L.notCleanNote, "The original document is attached to this copy exactly as it was signed, and its fingerprint is the one anchored: that is what was signed. Open it from this copy's attachments, or save it here.");
+    add("ok", "This copy's pages are exactly the ones Attest made from what was signed", remadeFrom(v.variant, c.renderer));
+    add("info", notCleanNote(), "The original document is attached to this copy exactly as it was signed, and its fingerprint is the one anchored: that is what was signed. Open it from this copy's attachments, or save it here.");
     downloads.push({ label: "Save the document exactly as signed", name: `${c.id}-original-document.pdf`, type: "application/pdf", bytes: c.original });
   } else {
-    add("ok", "The pages you see are exactly the document as signed", `Re-made here, byte for byte, from the original document, every signer's entries in the places their statements name, and Attest's anchored details${v.variant === "full" ? " and audit trail, with the certificate pages" : ""} (renderer ${c.renderer}). Nothing follows them but the evidence, the original document and this verifier, attached as files.`);
+    add("ok", "The pages you see are exactly the document as signed", remadeFrom(v.variant, c.renderer));
   }
   // The same pages, anchored when the copy was sealed: a second, independent hold on them.
   await onChain("The same pages, anchored when the copy was sealed", await sha256hex(`attest.signed_copy.v1|${c.id}|${v.variant}|${await sha256hex(pages)}`), {
@@ -1496,8 +1585,8 @@ async function verifyReceipt(ev, files) {
   if (!isHex64(sha) || typeof r.id !== "string") { add("bad", "This isn't a complete receipt", ""); return render("receipt", "Receipt"); }
   if (files.other) {
     const h = await sha256hex(files.other);
-    add(h === sha ? "ok" : "bad", h === sha ? `${files.otherName} is exactly the recorded content` : `${files.otherName} is not the recorded content`, `SHA-256 ${mono(h)}`);
-  } else if (!ev.zkProof) add("info", "Drop the file too, to check it is the recorded content", `Recorded fingerprint ${mono(sha)}. Nothing is uploaded.`);
+    add(h === sha ? "ok" : "bad", h === sha ? msg("{file} is exactly the recorded content", { file: files.otherName }) : msg("{file} is not the recorded content", { file: files.otherName }), msg("SHA-256 {sha}", { sha: mono(h) }));
+  } else if (!ev.zkProof) add("info", "Drop the file too, to check it is the recorded content", msg("Recorded fingerprint {sha}. Nothing is uploaded.", { sha: mono(sha) }));
   if (ev.zkProof) {
     const z = ev.zkProof;
     if (z.circuit === "security_scan_proof_v2" && z.proof) {
@@ -1506,16 +1595,16 @@ async function verifyReceipt(ev, files) {
       add(ok ? "ok" : "bad", ok ? "The zero-knowledge proof is valid" : "The zero-knowledge proof is not valid", "Circuit security_scan_proof_v2, checked here with Groth16 (BN254) against its pinned verification key.");
       if (ok) {
         const bound = (await sha256hex(`attest.scan.v2|${z.publicSignals[1]}`)) === sha;
-        add(bound ? "ok" : "bad", "The proof is about this receipt's commitment", `Commitment ${mono(z.publicSignals[1])}; the receipt records sha256("attest.scan.v2|" + commitment).`);
+        add(bound ? "ok" : "bad", "The proof is about this receipt's commitment", msg('Commitment {commitment}; the receipt records sha256("attest.scan.v2|" + commitment).', { commitment: mono(z.publicSignals[1]) }));
         add(z.publicSignals[0] === "1" ? "ok" : "bad", z.publicSignals[0] === "1" ? "The predicate holds" : "The predicate does NOT hold", "Proven without revealing the underlying scan.");
       }
     } else add("warn", "This proof's circuit has no public verification key", "It's an earlier circuit; Attest verified it when it was made.");
     if (z.zkverify && isTx(z.zkverify.txHash)) add("info", "Also verified on zkVerify", mono(z.zkverify.txHash));
   }
   const a = await checkAnchor("The receipt", ev.anchor, sha);
-  if (typeof r.claim === "string" && r.claim) add("info", `Its description: “${r.claim}”`, "Written by the account that recorded it. The anchor commits to the receipt and its fingerprint, not to this text.");
+  if (typeof r.claim === "string" && r.claim) add("info", msg("Its description: “{claim}”", { claim: r.claim }), "Written by the account that recorded it. The anchor commits to the receipt and its fingerprint, not to this text.");
   if (Array.isArray(r.supersededBy) && r.supersededBy.length) add("warn", "A correcting receipt supersedes this one", esc(r.supersededBy.join(", ")));
-  render("receipt", "Receipt", `${esc(r.id)}${a ? ` · recorded by ${when(a.at)}` : ""}`);
+  render("receipt", "Receipt", a ? msg("{id} · recorded by {at}", { id: esc(r.id), at: when(a.at) }) : esc(r.id));
 }
 
 // ========================================================================================== certificates
@@ -1525,7 +1614,7 @@ async function verifyCertificate(ev, files) {
   if (!content || typeof c.id !== "string") { add("bad", "This isn't a complete certificate", ""); return render("certificate", "Certificate"); }
   // Content: what every signer signed and the issuer's credential carries.
   const ch = await sha256hex(canonicalJson(content));
-  add(ch === c.contentSha256 && content.id === c.id ? "ok" : "bad", "The certificate's content is exactly what was signed", `SHA-256 of its canonical JSON ${mono(ch)}`);
+  add(ch === c.contentSha256 && content.id === c.id ? "ok" : "bad", "The certificate's content is exactly what was signed", msg("SHA-256 of its canonical JSON {sha}", { sha: mono(ch) }));
   // The issuer: its key committed by an Attest wallet, then its signature.
   const issuer = ev.issuer || {};
   const key = await checkIssuerKey(issuer, c.issuedAt);
@@ -1538,7 +1627,7 @@ async function verifyCertificate(ev, files) {
       const p = j.payload || {};
       const ok = j.ok && p.issuer && p.issuer.id === issuer.did && p.credentialSubject && p.credentialSubject.contentSha256 === ch;
       if (ok) payload = p;
-      add(ok ? "ok" : "bad", `Signed by the issuer${ok && p.issuer.name ? `, ${p.issuer.name}` : ""}`, `W3C Verifiable Credential (vc+jwt, ES256), key ${mono(kid || "")}`);
+      add(ok ? "ok" : "bad", ok && p.issuer.name ? msg("Signed by the issuer, {name}", { name: p.issuer.name }) : "Signed by the issuer", msg("W3C Verifiable Credential (vc+jwt, ES256), key {key}", { key: mono(kid || "") }));
     } catch (e) { add("bad", "The issuer's signature could not be checked", esc(e.message)); }
   } else if (!c.vcJwt) add("bad", "The issuer's signature is missing", "");
   // Signers: each statement and passkey signature, and the issuer's credential names each one's statement and key.
@@ -1550,22 +1639,22 @@ async function verifyCertificate(ev, files) {
     const entry = committed.find((x) => x && x.statementSha256 === stSha) || null;
     // Names come from what was signed: the issuer's credential, or the signer's own statement.
     const who = (entry && typeof entry.name === "string" && entry.name) || (st && typeof st.name === "string" && st.name) || "A signer";
-    if (!e || !st) { add("bad", `${who}: no signature evidence`, ""); continue; }
-    add(st.certificate === c.id && st.contentSha256 === ch ? "ok" : "bad", `${who}: the statement names this certificate and content`, "");
+    if (!e || !st) { add("bad", msg("{who}: no signature evidence", { who }), ""); continue; }
+    add(st.certificate === c.id && st.contentSha256 === ch ? "ok" : "bad", msg("{who}: the statement names this certificate and content", { who }), "");
     try {
       const w = await passkeyCheck({ statement: e.consentJson, authenticatorData: e.authenticatorData, clientDataJSON: e.clientDataJSON, signature: e.signature, publicKeySpki: e.publicKeySpki, alg: e.alg });
-      add(w.ok ? "ok" : "bad", `${who}: passkey signature valid`, w.ok ? `Signed on ${esc(TRUST.webauthn.origin)}, with the signer present and verified on their device` : passkeyWhy(w.parts));
-    } catch (err) { add("bad", `${who}: passkey signature could not be checked`, esc(err.message)); }
+      add(w.ok ? "ok" : "bad", msg("{who}: passkey signature valid", { who }), w.ok ? msg("Signed on {origin}, with the signer present and verified on their device", { origin: esc(TRUST.webauthn.origin) }) : passkeyWhy(w.parts));
+    } catch (err) { add("bad", msg("{who}: passkey signature could not be checked", { who }), esc(err.message)); }
     if (payload) {
       const keyShas = [await sha256hex(e.publicKeySpki), await sha256hex(b64(e.publicKeySpki))];
-      add(entry && keyShas.includes(entry.publicKeySha256) ? "ok" : "bad", `${who}: the issuer's credential names this signature and passkey key`, "");
+      add(entry && keyShas.includes(entry.publicKeySha256) ? "ok" : "bad", msg("{who}: the issuer's credential names this signature and passkey key", { who }), "");
     }
   }
   // The PDF
   if (files.pdf) {
     const h = await sha256hex(files.pdf);
-    add(h === c.pdfSha256 ? "ok" : "bad", h === c.pdfSha256 ? "The PDF is exactly the issued certificate" : "The PDF is not the issued certificate", `SHA-256 ${mono(h)}`);
-  } else add("info", "Drop the certificate PDF too, to check it is the issued one", `Its fingerprint is ${mono(str(c.pdfSha256))}.`);
+    add(h === c.pdfSha256 ? "ok" : "bad", h === c.pdfSha256 ? "The PDF is exactly the issued certificate" : "The PDF is not the issued certificate", msg("SHA-256 {sha}", { sha: mono(h) }));
+  } else add("info", "Drop the certificate PDF too, to check it is the issued one", msg("Its fingerprint is {sha}.", { sha: mono(str(c.pdfSha256)) }));
   // Issuance, from the issuer's own wallet
   if (!ev.anchor) add("wait", "The certificate isn't anchored yet", "");
   else if (!isHex64(c.pdfSha256) || typeof c.vcJwt !== "string") add("bad", "The certificate's anchor can't be checked", "Its evidence lacks the issued PDF's fingerprint or the issuer's credential, which the anchor commits to.");
@@ -1577,15 +1666,15 @@ async function verifyCertificate(ev, files) {
   if (key) {
     try {
       const r = await attested(await sha256hex(`attest.certificate.revoked.v2|${c.id}`), key.wallet);
-      if (r.anchored && r.ok) add("bad", "Revoked", `Revoked on ${when(r.at)} by the issuer's wallet, on ${chainName(r.chainId)}${viaText(r)}.`);
-      else if (ev.revocation) add("bad", "Revoked", `On ${when(ev.revocation.revokedAt)}, per the evidence.`);
-      else add("ok", "Not revoked", `Read from Base just now, and from Horizen's history: no revocation has been anchored for this certificate.${absentText(r)}`);
+      if (r.anchored && r.ok) add("bad", "Revoked", msg("Revoked on {at} by the issuer's wallet, on {chain}{via}.", { at: when(r.at), chain: chainName(r.chainId), via: viaText(r) }));
+      else if (ev.revocation) add("bad", "Revoked", msg("On {at}, per the evidence.", { at: when(ev.revocation.revokedAt) }));
+      else add("ok", "Not revoked", cat("Read from Base just now, and from Horizen's history: no revocation has been anchored for this certificate.", absentText(r)));
     } catch (e) {
-      if (ev.revocation) add("bad", "Revoked", `On ${when(ev.revocation.revokedAt)}, per the evidence.`);
+      if (ev.revocation) add("bad", "Revoked", msg("On {at}, per the evidence.", { at: when(ev.revocation.revokedAt) }));
       add("warn", "The current status couldn't be read from the chain", esc(e.message));
     }
-  } else if (ev.revocation) add("bad", "Revoked", `On ${when(ev.revocation.revokedAt)}, per the evidence.`);
-  if (content.validUntil && new Date(content.validUntil) < new Date()) add("warn", "Expired", `Valid until ${when(content.validUntil)}.`);
+  } else if (ev.revocation) add("bad", "Revoked", msg("On {at}, per the evidence.", { at: when(ev.revocation.revokedAt) }));
+  if (content.validUntil && new Date(content.validUntil) < new Date()) add("warn", "Expired", msg("Valid until {at}.", { at: when(content.validUntil) }));
   // Findings closure proof
   const z = ev.findingsClosure;
   if (z && z.proof) {
@@ -1596,7 +1685,7 @@ async function verifyCertificate(ev, files) {
     add(ok ? "ok" : "bad", "Zero-knowledge proof: every finding in the assessed set is closed", "Bound to this certificate and to the commitment in its signed content; checked here with Groth16 against the circuit's pinned verification key.");
   }
   const issuerName = payload && payload.issuer && payload.issuer.name ? payload.issuer.name : issuer.did;
-  render("certificate", str(content.title) || "Certificate", `${esc(c.id)} · issued by ${esc(issuerName || "")}${content.asOf ? ` · as of ${when(content.asOf)}` : ""}`);
+  render("certificate", str(content.title) || "Certificate", content.asOf ? msg("{id} · issued by {issuer} · as of {at}", { id: esc(c.id), issuer: esc(issuerName || ""), at: when(content.asOf) }) : msg("{id} · issued by {issuer}", { id: esc(c.id), issuer: esc(issuerName || "") }));
 }
 
 // ============================================================================================ Proof Cards
@@ -1646,10 +1735,10 @@ async function verifyCard(ev) {
     let st = null; try { st = JSON.parse(h.statementJson); } catch {}
     const disclosed = await sha256hex(canonicalJson(cred));
     const names = st && st.disclosedSha256 === disclosed && st.credentialId === cred.id;
-    add(names ? "ok" : "bad", "The holder approved sharing exactly this copy", `${esc(st ? str(st.statement) : "")} Disclosed copy SHA-256 ${mono(disclosed)}`);
+    add(names ? "ok" : "bad", "The holder approved sharing exactly this copy", msg("{statement} Disclosed copy SHA-256 {sha}", { statement: esc(st ? str(st.statement) : ""), sha: mono(disclosed) }));
     try {
       const w = await passkeyCheck({ statement: h.statementJson, authenticatorData: h.authenticatorData, clientDataJSON: h.clientDataJSON, signature: h.signature, publicKeySpki: h.publicKeySpki, alg: h.alg });
-      add(w.ok ? "ok" : "bad", "The holder's passkey signature is valid", w.ok ? `Approved ${when(st && st.approvedAt ? st.approvedAt : h.approvedAt)} on ${esc(TRUST.webauthn.origin)}, with the holder present and verified on their device` : passkeyWhy(w.parts, "holder"));
+      add(w.ok ? "ok" : "bad", "The holder's passkey signature is valid", w.ok ? msg("Approved {at} on {origin}, with the holder present and verified on their device", { at: when(st && st.approvedAt ? st.approvedAt : h.approvedAt), origin: esc(TRUST.webauthn.origin) }) : passkeyWhy(w.parts, "holder"));
     } catch (e) { add("bad", "The holder's passkey signature could not be checked", esc(e.message)); }
   } else add("warn", "This share has no passkey approval", "It was shared before approvals existed.");
   // The issuer's key, committed by an Attest wallet; then the issuer's signature and the signed status lists.
@@ -1658,7 +1747,7 @@ async function verifyCard(ev) {
   const ctxUrls = (Array.isArray(cred["@context"]) ? cred["@context"] : [cred["@context"]]).filter((u) => typeof u === "string" && L.contexts[u] && u.startsWith("https://attest.datahubz.com/"));
   for (const u of ctxUrls) {
     const anchor = (ev.contextAnchors && ev.contextAnchors[u]) || {};
-    await onChain(`The card's vocabulary (${u})`, await sha256hex(`attest.context.v1|${u}|${canonicalJson(L.contexts[u])}`), { wallet: anchor.from, missing: "warn", missingDetail: "This verifier carries its own copy, so a file can't redefine what the fields mean; its commitment on chain couldn't be found." });
+    await onChain(msg("The card's vocabulary ({url})", { url: u }), await sha256hex(`attest.context.v1|${u}|${canonicalJson(L.contexts[u])}`), { wallet: anchor.from, missing: "warn", missingDetail: "This verifier carries its own copy, so a file can't redefine what the fields mean; its commitment on chain couldn't be found." });
   }
   // Every proof, on the card and on its status lists, names the issuer's committed key.
   const proofsOf = (c) => (c && c.proof ? (Array.isArray(c.proof) ? c.proof : [c.proof]) : []);
@@ -1673,18 +1762,18 @@ async function verifyCard(ev) {
     const r = await L.vc.verifyCredential({ credential: cred, suite, documentLoader: loader, checkStatus: L.checkStatus, now: at });
     sigOk = Boolean(key && !foreign && r.results && r.results.some((x) => x.verified));
     const why = sigOk ? "" : (() => { const e = (r.results || []).map((x) => x.error).find(Boolean) || r.error; const m = e && [e.message || (e.errors && e.errors[0] && e.errors[0].message), e.cause && e.cause.message].filter(Boolean).join(": "); return m ? ` (${esc(m)})` : ""; })();
-    add(sigOk ? "ok" : "bad", "Signed by the issuer", `W3C Verifiable Credential with selective disclosure (ecdsa-sd-2023): only the fields shown were revealed, and each is covered by the issuer's signature.${why}`);
+    add(sigOk ? "ok" : "bad", "Signed by the issuer", cat("W3C Verifiable Credential with selective disclosure (ecdsa-sd-2023): only the fields shown were revealed, and each is covered by the issuer's signature.", why));
     const sts = (r.statusResult && r.statusResult.results) || [];
     for (const s of sts) {
       const purpose = s.credentialStatus && s.credentialStatus.statusPurpose;
-      add(s.verified ? (s.status ? "bad" : "ok") : "bad", `${purpose === "suspension" ? "Suspension" : "Revocation"} list: ${s.status ? (purpose === "suspension" ? "suspended" : "revoked") : "clear"}`, "The issuer's signed status list in this evidence file.");
+      add(s.verified ? (s.status ? "bad" : "ok") : "bad", purpose === "suspension" ? (s.status ? "Suspension list: suspended" : "Suspension list: clear") : s.status ? "Revocation list: revoked" : "Revocation list: clear", "The issuer's signed status list in this evidence file.");
     }
   } catch (e) { add("bad", "The issuer's signature could not be checked", esc(e.message)); }
   // Each status list version is anchored
   for (const l of ev.statusLists || []) {
     const lh = await sha256hex(canonicalJson(l.credential));
-    if (l.sha256 && lh !== l.sha256) { add("bad", `The ${str(l.purpose)} list is not the anchored version`, ""); continue; }
-    await checkAnchor(`The ${str(l.purpose)} list (version ${esc(l.version)})`, l.anchor, lh);
+    if (l.sha256 && lh !== l.sha256) { add("bad", msg("The {purpose} list is not the anchored version", { purpose: str(l.purpose) }), ""); continue; }
+    await checkAnchor(msg("The {purpose} list (version {version})", { purpose: str(l.purpose), version: esc(l.version) }), l.anchor, lh);
   }
   // Issuance anchor: sha256 of the issuer's base signature, which this copy carries
   const bs = await baseSignatureSha256(cred);
@@ -1707,13 +1796,13 @@ async function verifyCard(ev) {
         if (!hit) break;
         state = hit.s; changed = hit.at;
       }
-      add(state === "active" ? "ok" : "bad", state === "active" ? "Active now" : state === "revoked" ? "Revoked" : "Suspended", `Read from Base just now, and from Horizen's history${changed ? `: last change on ${when(changed)}, by the issuer's wallet` : ": no status change has been anchored"}.${absentText(last)}`);
+      add(state === "active" ? "ok" : "bad", state === "active" ? "Active now" : state === "revoked" ? "Revoked" : "Suspended", cat(changed ? msg("Read from Base just now, and from Horizen's history: last change on {at}, by the issuer's wallet.", { at: when(changed) }) : "Read from Base just now, and from Horizen's history: no status change has been anchored.", absentText(last)));
     } catch (e) { add("warn", "The current status couldn't be read from the chain", esc(e.message)); }
   }
-  if (validUntil && validUntil < new Date()) add("warn", "Expired", `Valid until ${when(cred.validUntil)}.`);
+  if (validUntil && validUntil < new Date()) add("warn", "Expired", msg("Valid until {at}.", { at: when(cred.validUntil) }));
   const issuerName = cred.issuer && typeof cred.issuer === "object" && typeof cred.issuer.name === "string" ? cred.issuer.name : issuerDid;
   const shown = sigOk ? Object.entries(subject).filter(([k]) => k !== "id" && k !== "type").map(([k, v]) => `${esc(k)}: ${esc(typeof v === "object" ? JSON.stringify(v) : v)}`).join(" · ") : "";
-  render("card", sigOk && typeof cred.name === "string" ? cred.name : "Proof Card", `Issued by ${esc(issuerName || "")}${shown ? ` · ${shown}` : ""}`);
+  render("card", sigOk && typeof cred.name === "string" ? cred.name : "Proof Card", shown ? msg("Issued by {issuer} · {shown}", { issuer: esc(issuerName || ""), shown }) : msg("Issued by {issuer}", { issuer: esc(issuerName || "") }));
 }
 
 // ======================================================================================= agreement proofs
@@ -1723,47 +1812,47 @@ async function verifyCard(ev) {
  */
 async function checkAgreementProof(p, root, label) {
   const circuit = p.circuit;
-  if (circuit !== "agreement_membership" && circuit !== "agreement_with_party") { add("bad", `${label}: an unknown circuit`, esc(String(circuit))); return null; }
+  if (circuit !== "agreement_membership" && circuit !== "agreement_with_party") { add("bad", msg("{label}: an unknown circuit", { label }), esc(String(circuit))); return null; }
   const withParty = circuit === "agreement_with_party";
   const sig = Array.isArray(p.publicSignals) ? p.publicSignals : [];
   let ok = false;
   try { ok = await groth16(circuit, sig, p.proof); } catch {}
-  add(ok ? "ok" : "bad", ok ? `${label}: the zero-knowledge proof is valid` : `${label}: the zero-knowledge proof is not valid`, `Circuit ${esc(circuit)}, checked here with Groth16 (BN254) against its pinned verification key.`);
+  add(ok ? "ok" : "bad", ok ? msg("{label}: the zero-knowledge proof is valid", { label }) : msg("{label}: the zero-knowledge proof is not valid", { label }), msg("Circuit {circuit}, checked here with Groth16 (BN254) against its pinned verification key.", { circuit: esc(circuit) }));
   if (!ok) return null;
   const r = p.revealed || {};
   const party = typeof r.party === "string" && r.party ? r.party.trim().toLowerCase() : null;
   const counterparty = typeof r.counterparty === "string" && r.counterparty ? r.counterparty.trim().toLowerCase() : null;
   const partyOk = party && (await fieldOf(party)) === sig[1];
   const counterOk = !withParty || (counterparty && (await fieldOf(counterparty)) === sig[2]);
-  add(partyOk && counterOk ? "ok" : "bad", `${label}: it is about ${esc(withParty ? `${party} and ${counterparty}` : party || "nobody named")}`, "Each email's field element, sha256(email) mod p, matches the proof's public input.");
+  add(partyOk && counterOk ? "ok" : "bad", withParty ? msg("{label}: it is about {party} and {counterparty}", { label, party: esc(party), counterparty: esc(counterparty) }) : party ? msg("{label}: it is about {party}", { label, party: esc(party) }) : msg("{label}: it is about nobody named", { label }), "Each email's field element, sha256(email) mod p, matches the proof's public input.");
   const daySig = sig[withParty ? 3 : 2];
   const date = daySig != null ? new Date(Number(daySig) * 86400000).toISOString().slice(0, 10) : null;
   const dateOk = Boolean(date && (!r.dateISO || r.dateISO === date));
-  add(dateOk ? "ok" : "bad", `${label}: completed on ${date || "no date"}`, "The completion day is a public input of the proof.");
+  add(dateOk ? "ok" : "bad", date ? msg("{label}: completed on {date}", { label, date }) : msg("{label}: completed on no date", { label }), "The completion day is a public input of the proof.");
   const saltOk = sig[withParty ? 4 : 3] === (await fieldOf("attest.identity.v1"));
-  if (!saltOk) add("bad", `${label}: unexpected identity salt`, "");
+  if (!saltOk) add("bad", msg("{label}: unexpected identity salt", { label }), "");
   const rootHex = BigInt(sig[0] || "0").toString(16).padStart(64, "0");
   const rootOk = !(root && root.value && String(root.value).replace(/^0x/, "").toLowerCase() !== rootHex);
-  if (!rootOk) add("bad", `${label}: proven against a different root than the evidence names`, "");
+  if (!rootOk) add("bad", msg("{label}: proven against a different root than the evidence names", { label }), "");
   const ra = (root && root.anchor) || {};
   // Anyone can prove membership in a tree of their own: only the anchor makes the root Attest's. A root that names its
   // transaction, or Horizen (which anchors nothing new), and isn't anchored never will be; one that names neither may
   // be minutes from its anchor.
   const settled = ra.txHash != null || (ra.chainId != null && Number(ra.chainId) === TRUST.horizen.chainId);
   let anchored = null;
-  if (onAttestChain(`${label}: the record it proves against`, ra)) {
-    anchored = await onChain(`${label}: the record it proves against`, rootHex, { wallet: ra.from, txHash: ra.txHash, chainId: ra.chainId, missing: settled ? "bad" : "wait", missingDetail: settled ? `Root ${mono("0x" + rootHex)} isn't anchored where its evidence says. A proof is Attest's only when the root it proves against is: anyone can prove membership in a tree of their own.` : `Root ${mono("0x" + rootHex)}. It commits to every completed agreement on Attest; anchoring follows within minutes.` });
+  if (onAttestChain(msg("{label}: the record it proves against", { label }), ra)) {
+    anchored = await onChain(msg("{label}: the record it proves against", { label }), rootHex, { wallet: ra.from, txHash: ra.txHash, chainId: ra.chainId, missing: settled ? "bad" : "wait", missingDetail: settled ? msg("Root {root} isn't anchored where its evidence says. A proof is Attest's only when the root it proves against is: anyone can prove membership in a tree of their own.", { root: mono("0x" + rootHex) }) : msg("Root {root}. It commits to every completed agreement on Attest; anchoring follows within minutes.", { root: mono("0x" + rootHex) }) });
   }
-  if (p.zkverify && isTx(p.zkverify.txHash)) add("info", `${label}: also verified on zkVerify`, mono(p.zkverify.txHash));
+  if (p.zkverify && isTx(p.zkverify.txHash)) add("info", msg("{label}: also verified on zkVerify", { label }), mono(p.zkverify.txHash));
   // The claim heads the page only once every check holds, the anchor included (settled, if it is proven from Horizen).
   const settledAnchor = anchored && !(anchored.proof && anchored.proof.state === "pending");
-  return partyOk && counterOk && dateOk && saltOk && rootOk && settledAnchor ? (withParty ? `${party} and ${counterparty} signed an agreement, completed on ${date}.` : `${party} signed an agreement, completed on ${date}.`) : null;
+  return partyOk && counterOk && dateOk && saltOk && rootOk && settledAnchor ? (withParty ? msg("{party} and {counterparty} signed an agreement, completed on {date}.", { party, counterparty, date }) : msg("{party} signed an agreement, completed on {date}.", { party, date })) : null;
 }
 
 async function verifyProof(ev) {
   const p = ev.proof || {};
   const statement = await checkAgreementProof({ ...p, revealed: p.revealed || {} }, ev.root, "The proof");
-  render("proof", statement || "Zero-knowledge proof", `${esc(str(p.id))} · ${esc(str(p.circuit))} · reveals only the emails shown and the completion day`);
+  render("proof", statement || "Zero-knowledge proof", msg("{id} · {circuit} · reveals only the emails shown and the completion day", { id: esc(str(p.id)), circuit: esc(str(p.circuit)) }));
 }
 
 // ============================================================================================= analytics
@@ -1798,32 +1887,32 @@ async function verifyAnalytics(ev) {
     days.push(day);
     const label = `${day} (${scope})`;
     const h = await sha256hex(str(s.canonical));
-    if (h !== s.sha256) { add("bad", `${label}: the sealed summary doesn't match its fingerprint`, ""); continue; }
+    if (h !== s.sha256) { add("bad", msg("{label}: the sealed summary doesn't match its fingerprint", { label }), ""); continue; }
     let content = null; try { content = JSON.parse(s.canonical); } catch {}
     // The day and scope come from the anchored summary itself (the file's labels are only labels).
-    if (!content || content.day !== day || typeof content.scope !== "string") { add("bad", `${label}: the sealed summary is for a different day`, ""); continue; }
-    const r = await checkAnchor(`${label}: the sealed summary`, s.anchor, s.sha256);
+    if (!content || content.day !== day || typeof content.scope !== "string") { add("bad", msg("{label}: the sealed summary is for a different day", { label }), ""); continue; }
+    const r = await checkAnchor(msg("{label}: the sealed summary", { label }), s.anchor, s.sha256);
     if (r) {
-      await onChain(`${label}: Attest's seal of the day`, await sha256hex(`attest.analytics.v1|${content.day}|${content.scope}|${h}`), {
+      await onChain(msg("{label}: Attest's seal of the day", { label }), await sha256hex(`attest.analytics.v1|${content.day}|${content.scope}|${h}`), {
         wallet: r.wallet,
         missing: "bad",
         missingDetail: "Attest anchors every sealed day under its own value, from the wallet that recorded it. This day isn't: a receipt alone could be anyone's record of the same fingerprint.",
       });
     }
     if (content.format !== "attest.analytics_snapshot.v2") {
-      add("warn", `${label}: sealed before records were committed`, "Its figures are anchored as they were sealed, but not tied to the records behind them (snapshot format v1).");
+      add("warn", msg("{label}: sealed before records were committed", { label }), "Its figures are anchored as they were sealed, but not tied to the records behind them (snapshot format v1).");
       continue;
     }
     let commitments = null;
     if (s.commitments) {
       const ok = (await sha256hex(s.commitments)) === content.commitmentsSha256;
-      add(ok ? "ok" : "bad", `${label}: the commitments are the sealed ones`, "One Merkle root per figure, named by its SHA-256 in the anchored summary.");
+      add(ok ? "ok" : "bad", msg("{label}: the commitments are the sealed ones", { label }), "One Merkle root per figure, named by its SHA-256 in the anchored summary.");
       if (ok) commitments = JSON.parse(s.commitments);
     }
     let figures = null;
     if (s.figures) {
       const ok = (await sha256hex(s.figures)) === content.figuresSha256;
-      add(ok ? "ok" : "bad", `${label}: the figures are the sealed ones`, "");
+      add(ok ? "ok" : "bad", msg("{label}: the figures are the sealed ones", { label }), "");
       if (ok) figures = JSON.parse(s.figures);
     }
     // Full evidence: recount every figure from its leaves, and recompute every root.
@@ -1833,7 +1922,7 @@ async function verifyAnalytics(ev) {
         const count = figures && figures.activity ? figures.activity[f] : null;
         const rootOk = root === commitments[f];
         const countOk = count == null || count === leaves.length;
-        add(rootOk && countOk ? "ok" : "bad", `${label}: ${FIGURE_LABELS[f] || f}: ${count != null ? count : leaves.length}`, rootOk && countOk ? `Recounted from ${leaves.length} committed record${leaves.length === 1 ? "" : "s"}; their Merkle root matches the sealed one.` : `${leaves.length} records, root ${mono(root || "none")}: they don't match the sealed figure and root.`);
+        add(rootOk && countOk ? "ok" : "bad", msg("{label}: {figure}: {count}", { label, figure: FIGURE_LABELS[f] || f, count: count != null ? count : leaves.length }), rootOk && countOk ? (leaves.length === 1 ? "Recounted from 1 committed record; their Merkle root matches the sealed one." : msg("Recounted from {n} committed records; their Merkle root matches the sealed one.", { n: leaves.length })) : msg("{n} records, root {root}: they don't match the sealed figure and root.", { n: leaves.length, root: mono(root || "none") }));
       }
       // Anchors are public: each committed transaction must be an anchor on Attest's registries, mined that day.
       const txs = (s.leaves.anchors || []).map((x) => "0x" + x);
@@ -1879,9 +1968,9 @@ async function verifyAnalytics(ev) {
               if (onDay(e.at)) proven++; else bad++;
             }
           }
-          const detail = `${good} of ${txs.length} transactions read from the chain${proven ? `; ${proven} on Horizen, proven from its state by their anchors' times (the transaction hashes are Attest's archive's record, not proven)` : ""}${bad ? `; ${bad} don't check out` : ""}${unknown ? `; ${unknown} on Horizen couldn't be checked here` : ""}.`;
-          add(bad ? "bad" : unknown ? "warn" : "ok", `${label}: each committed anchor is on chain, that day`, detail);
-        } catch (e) { add("warn", `${label}: the committed anchors couldn't be read here`, esc(e.message)); }
+          const detail = cat(msg("{good} of {total} transactions read from the chain", { good, total: txs.length }), proven ? msg("; {n} on Horizen, proven from its state by their anchors' times (the transaction hashes are Attest's archive's record, not proven)", { n: proven }) : "", bad ? msg("; {n} don't check out", { n: bad }) : "", unknown ? msg("; {n} on Horizen couldn't be checked here", { n: unknown }) : "", ".");
+          add(bad ? "bad" : unknown ? "warn" : "ok", msg("{label}: each committed anchor is on chain, that day", { label }), detail);
+        } catch (e) { add("warn", msg("{label}: the committed anchors couldn't be read here", { label }), esc(e.message)); }
       }
     }
     // Inclusion: the party's own records, salted, with their paths to the sealed roots.
@@ -1889,11 +1978,11 @@ async function verifyAnalytics(ev) {
       const leaf = await sha256hex(`attest.analytics.leaf.v1|${p.figure}|${p.record.id}|${p.salt}`);
       const root = leaf === p.leaf ? await foldPath(leaf, p.path) : null;
       const ok = commitments && root === commitments[p.figure];
-      add(ok ? "ok" : "bad", ok ? `Counted in ${FIGURE_LABELS[p.figure] || p.figure}, ${day}` : `Not shown to be counted in ${FIGURE_LABELS[p.figure] || p.figure}, ${day}`, `Your ${esc(p.record.kind)} ${mono(p.record.id)}: its salted leaf reaches the sealed root in ${(p.path || []).length} step${(p.path || []).length === 1 ? "" : "s"}.`);
+      add(ok ? "ok" : "bad", ok ? msg("Counted in {figure}, {day}", { figure: FIGURE_LABELS[p.figure] || p.figure, day }) : msg("Not shown to be counted in {figure}, {day}", { figure: FIGURE_LABELS[p.figure] || p.figure, day }), (p.path || []).length === 1 ? msg("Your {kind} {id}: its salted leaf reaches the sealed root in 1 step.", { kind: esc(p.record.kind), id: mono(p.record.id) }) : msg("Your {kind} {id}: its salted leaf reaches the sealed root in {n} steps.", { kind: esc(p.record.kind), id: mono(p.record.id), n: (p.path || []).length }));
     }
   }
   if (!days.length) add("warn", "No sealed days in this file", "");
-  render("analytics", "Attest Analytics", `Sealed ${esc(days.join(", "))}`);
+  render("analytics", "Attest Analytics", msg("Sealed {days}", { days: esc(days.join(", ")) }));
 }
 
 // =================================================================================================== input
@@ -1907,7 +1996,7 @@ async function verify(ev, files) {
   }
   const known = VERIFIER.formats[f.kind];
   if (f.unknown || !known || f.v > Math.max(...known)) {
-    add("warn", `This record uses a newer evidence format (${esc(ev.format)})`, `This verifier (version ${VERIFIER.version}) reads ${Object.entries(VERIFIER.formats).map(([k, v]) => `${k} v${v.join(", v")}`).join("; ")}. Get the latest verifier: <a href="${VERIFIER.repo}/releases" target="_blank" rel="noopener noreferrer">${VERIFIER.repo}</a>, or attest.datahubz.com/attest-verifier.html. The record's evidence is unchanged and stays verifiable.`);
+    add("warn", msg("This record uses a newer evidence format ({format})", { format: esc(ev.format) }), msg("This verifier (version {version}) reads {formats}. Get the latest verifier: {link}, or attest.datahubz.com/attest-verifier.html. The record's evidence is unchanged and stays verifiable.", { version: VERIFIER.version, formats: Object.entries(VERIFIER.formats).map(([k, v]) => `${k} v${v.join(", v")}`).join("; "), link: `<a href="${VERIFIER.repo}/releases" target="_blank" rel="noopener noreferrer">${VERIFIER.repo}</a>` }));
     return render(null);
   }
   if (!L) {
@@ -1918,8 +2007,8 @@ async function verify(ev, files) {
   carried = ev.horizen ? [ev.horizen] : [];
   proofProblems = new Set();
   if (files && files.verifiers && files.verifiers.length) await checkAttachedVerifiers(files.verifiers);
-  if (files && files.extraPdfs) add("bad", "This file carries more than one PDF", `${files.extraPdfs} PDFs are attached: a signed copy carries one, the document exactly as signed. Don't open the others.`);
-  if (files && files.inPages && files.inPages.length) add("warn", `The signed pages carry ${files.inPages.length === 1 ? "a file" : `${files.inPages.length} files`} of their own`, "They were in the document as it was signed, so a PDF reader lists them next to Attest's attachments. They aren't Attest's: don't open them as its verifier or evidence.");
+  if (files && files.extraPdfs) add("bad", "This file carries more than one PDF", msg("{n} PDFs are attached: a signed copy carries one, the document exactly as signed. Don't open the others.", { n: files.extraPdfs }));
+  if (files && files.inPages && files.inPages.length) add("warn", files.inPages.length === 1 ? "The signed pages carry a file of their own" : msg("The signed pages carry {n} files of their own", { n: files.inPages.length }), "They were in the document as it was signed, so a PDF reader lists them next to Attest's attachments. They aren't Attest's: don't open them as its verifier or evidence.");
   try {
     if (f.kind === "agreement") return f.v >= 5 ? await verifyAgreementV5(ev, files, f.v) : await verifyAgreement(f.v === 1 ? fromV1(ev) : ev, files);
     if (f.kind === "receipt") return await verifyReceipt(ev, files);
@@ -1933,7 +2022,7 @@ async function verify(ev, files) {
   }
 }
 
-const refuse = (why) => { $("out").innerHTML = `<div class="verdict bad">${esc(why)}</div>`; };
+const refuse = (why) => { shown = { refused: why }; paint(); };
 
 /**
  * One record at a time: a signed PDF, or an evidence file with (optionally) the one file it is about. In a signed
@@ -1955,7 +2044,7 @@ async function handle(list) {
     // Also every file a reader would list (found through file specifications, whatever their streams declare).
     if (isPdf && L && L.attachedFiles) {
       let listed = null;
-      try { listed = await L.attachedFiles(buf); } catch { return refuse(`${f.name} can't be read as a PDF.`); }
+      try { listed = await L.attachedFiles(buf); } catch { return refuse(msg("{file} can't be read as a PDF.", { file: f.name })); }
       const have = new Set(await Promise.all(att.map((b) => sha256hex(b))));
       for (const b of listed) if (!have.has(await sha256hex(b))) { att.push(b); have.add(await sha256hex(b)); }
     }
@@ -1981,7 +2070,7 @@ async function handle(list) {
     }
     let ev, files;
     if (chosen) {
-      try { ev = JSON.parse(dec.decode(chosen.files["attest-evidence.json"])); } catch { return refuse(`${f.name}'s evidence isn't readable.`); }
+      try { ev = JSON.parse(dec.decode(chosen.files["attest-evidence.json"])); } catch { return refuse(msg("{file}'s evidence isn't readable.", { file: f.name })); }
       // Files the signed pages carry themselves (the document as it was signed may hold attachments): not Attest's.
       const attest = new Set(await Promise.all(Object.values(chosen.files).map((b) => sha256hex(b))));
       const inPages = [];
@@ -1992,7 +2081,7 @@ async function handle(list) {
       // Not read strictly (a certificate or a copy from before October 10, 2026): every file other than the evidence
       // and one PDF is checked as a verifier build, and a second PDF is refused.
       files = { pdf: pdfs.length === 1 ? pdfs[0] : null, outer: buf, structure: failed ? failed.sealed : null, verifiers: other, extraPdfs: pdfs.length > 1 ? pdfs.length : 0 };
-    } else return refuse(`${f.name} carries more than one evidence file, and none is attached the way Attest seals a signed copy: this file was changed.`);
+    } else return refuse(msg("{file} carries more than one evidence file, and none is attached the way Attest seals a signed copy: this file was changed.", { file: f.name }));
     records.push({ ev, files });
   }
   if (records.length !== 1) return refuse(records.length ? "Drop one record at a time: one signed PDF, or one evidence file with the file it's about." : (list.some((f) => /\.pdf$/i.test(f.name)) ? "This PDF carries no Attest evidence. Drop an Attest signed copy, or the evidence file with the PDF it's about." : "No Attest evidence found. Drop an Attest signed copy (PDF), or an evidence file (attest-evidence-….json)."));
@@ -2004,30 +2093,60 @@ async function handle(list) {
     files.otherName = others[0].name;
     if (others[0].isPdf) files.pdf = others[0].buf;
   }
-  $("out").innerHTML = '<p class="small">Checking…</p>';
+  shown = { checking: true };
+  paint();
   await verify(ev, files);
 }
 
-$("ver").textContent = `Version ${VERIFIER.version} · reads ${Object.keys(VERIFIER.formats).join(", ")} evidence · source and releases: github.com/DataHubz/attest-verifier ·`;
-$("rpcBase").placeholder = `${TRUST.base.rpcs[0]} (Base's public node)`;
-$("rpcHorizen").placeholder = `${TRUST.horizen.rpcs[0]} (Horizen's public node, until it stopped)`;
+// The page's own text, in its language: the version line, the nodes' placeholders, the newer-version check's answer.
+let updateAnswer = null;
+function chrome() {
+  $("ver").textContent = tr(msg("Version {version} · reads {kinds} evidence · source and releases: github.com/DataHubz/attest-verifier ·", { version: VERIFIER.version, kinds: Object.keys(VERIFIER.formats).join(", ") }));
+  $("rpcBase").placeholder = tr(msg("{url} (Base's public node)", { url: TRUST.base.rpcs[0] }));
+  $("rpcHorizen").placeholder = tr(msg("{url} (Horizen's public node, until it stopped)", { url: TRUST.horizen.rpcs[0] }));
+  if (updateAnswer) $("updateOut").innerHTML = tr(updateAnswer);
+}
+/** Show the page in a language: chosen with the switcher, or a loaded record's (only while the visitor hasn't chosen). */
+function setLang(l, chosen) {
+  if (!LANGS.includes(l)) return;
+  lang = l;
+  if (chosen) langChosen = true;
+  if (typeof document !== "undefined" && document.documentElement) document.documentElement.lang = l;
+  const select = $("lang");
+  if (select) select.value = l;
+  if (typeof document !== "undefined" && typeof document.querySelectorAll === "function") {
+    for (const el of document.querySelectorAll("[data-t]")) {
+      if (el.getAttribute("data-en") === null) el.setAttribute("data-en", el.innerHTML);
+      el.innerHTML = tr(el.getAttribute("data-en"));
+    }
+  }
+  chrome();
+  paint();
+}
+/** A record's language (its completion details name it): the page follows it unless the visitor chose a language. */
+const recordLang = (l) => { if (!langChosen) setLang(l, false); };
+$("lang").addEventListener("change", (e) => setLang(e.target.value, true));
+setLang(browserLang(), false);
 // Opt-in only: nothing is fetched unless this button is clicked.
 const newer = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
 $("update").addEventListener("click", async () => {
-  $("updateOut").textContent = "Checking…";
+  updateAnswer = "Checking…";
+  chrome();
   for (const url of VERIFIER.latest) {
     try {
       const r = await fetch(url, { cache: "no-store" });
       if (!r.ok) continue;
       const l = await r.json();
       if (typeof l.version !== "string" || !/^\d+\.\d+\.\d+$/.test(l.version) || typeof l.url !== "string" || !/^https:\/\//.test(l.url)) continue;
-      $("updateOut").innerHTML = newer(l.version, VERIFIER.version)
-        ? `Version ${esc(l.version)} is available: <a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">download</a> (SHA-256 ${mono(String(l.sha256).slice(0, 16) + "…")}, anchored by Attest: check it at attest.datahubz.com/verify).`
+      updateAnswer = newer(l.version, VERIFIER.version)
+        ? msg("Version {version} is available: {link} (SHA-256 {sha}, anchored by Attest: check it at attest.datahubz.com/verify).", { version: esc(l.version), link: msg('<a href="{url}" target="_blank" rel="noopener noreferrer">download</a>', { url: esc(l.url) }), sha: mono(String(l.sha256).slice(0, 16) + "…") })
         : "This is the latest version.";
+      chrome();
       return;
     } catch {}
   }
-  $("updateOut").textContent = "Couldn't reach a release list. See github.com/DataHubz/attest-verifier/releases.";
+  updateAnswer = "Couldn't reach a release list. See github.com/DataHubz/attest-verifier/releases.";
+  chrome();
 });
 const drop = $("drop");
 drop.addEventListener("click", () => $("file").click());

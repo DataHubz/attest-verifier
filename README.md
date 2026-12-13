@@ -22,7 +22,7 @@ Each format and check is specified in [FORMAT.md](FORMAT.md), so the checks can 
 ## Use
 
 1. Download `attest-verifier.html` from the latest release, or save the copy attached to a signed PDF (a PDF reader's attachments panel lists it).
-2. Open it in a current browser. It works from disk, offline, except the on-chain checks, which read from Base's public nodes. Any other node of Base can be entered on the page: it is only a source of data, checked against the pinned registries and authority. Records anchored on Horizen, which stopped on November 5, 2026, are checked from the proof of Horizen's state their evidence carries (or, for files made before evidence carried one, a node of Horizen entered on the page, or a proof from Attest's archive), checked here up to the dispute game on Base that settled it.
+2. Open it in a current browser. Its page is in English, Spanish or Portuguese (your browser's language, or the switcher at the top; a signed copy whose pages are in Spanish or Portuguese opens the page in that language). It works from disk, offline, except the on-chain checks, which read from Base's public nodes. Any other node of Base can be entered on the page: it is only a source of data, checked against the pinned registries and authority. Records anchored on Horizen, which stopped on November 5, 2026, are checked from the proof of Horizen's state their evidence carries (or, for files made before evidence carried one, a node of Horizen entered on the page, or a proof from Attest's archive), checked here up to the dispute game on Base that settled it.
 3. Drop a signed PDF, or an evidence file (`attest-evidence-….json`) downloaded from a record's page. Add the original file or the certificate PDF to check it too.
 
 The page makes no requests besides those on-chain reads, Attest's archive of Horizen proofs (only for a Horizen anchor the file carries no proof of, when no Horizen node answers), and the opt-in "Check for a newer version" button, which reads the release manifest from attest.datahubz.com or this repository.
@@ -40,7 +40,7 @@ shasum -a 256 attest-verifier.html
 npm test
 ```
 
-`npm test` cross-checks the Groth16 code against snarkjs, runs the signed-copy structure corpus in `test/structure/` (genuine copies, documents with names and attachments of their own, and one forged file per attack), and renders the fixtures in `test/renderer/` (renderer v2) and `test/renderer/v3/` (renderer v3) to the exact bytes Attest's app makes, every document among them getting a copy, clean or not.
+`npm test` cross-checks the Groth16 code against snarkjs, runs the signed-copy structure corpus in `test/structure/` (genuine copies, documents with names and attachments of their own, and one forged file per attack), and renders the fixtures in `test/renderer/` (renderer v2), `test/renderer/v3/` (renderer v3) and `test/renderer/v4/` (renderer v4, in English, Spanish and Brazilian Portuguese) to the exact bytes Attest's app makes, every document among them getting a copy, clean or not.
 
 The build is reproducible: the same sources and lockfile produce the same bytes, so the fingerprint matches the release's.
 

@@ -240,6 +240,22 @@ Everything else is drawn as by renderer v2: the document without anything that r
 
 As format v5's, made by renderer `attest.render.v3`: its evidence is format v6.
 
+## Renderer v4 (`attest.render.v4`): the pages in the agreement's language
+
+Signed copies and certificates of agreements completed with renderer v4, from its release (verifier 1.8.0) on. Their evidence is always format v7 ("Base and Horizen" below): renderer v4 came after it, and every verifier that re-makes v4's pages reads v7. A v5 or v6 record that names renderer v4 fails (its format names its renderer).
+
+**Details.** The completion details are format v5's, with renderer `attest.render.v4` and one more member, `locale`: the language the pages print in, `"en"`, `"es"` (Spanish) or `"pt-BR"` (Brazilian Portuguese), the agreement's own (the sender's when it was created). Like every member, it is in the canonical JSON Attest's agreement anchor v2 binds, so the language an agreement's pages print in is fixed for good. Details without `locale` print in English. Check 8 also requires that renderer v4's `locale`, when present, is one of these three, and that details naming renderer v2 or v3 have no `locale` (Attest never records one for them); any other value fails.
+
+**Pages.** Check 10 re-makes the pages with `src/renderer/v4.ts` from the same inputs (the details carrying the language). Renderer v4 is renderer v3's drawing exactly, with every word and date it prints in the details' language:
+
+- What it prints in each language is in the tables inside `src/renderer/v4.ts` (`TEXT_V4`), part of the frozen file: the stamp's label (English "Signed with Attest", Spanish "Firmado con Attest", Portuguese "Assinado com Attest"; "Attest" on initials) and day, the seal line at the foot of every page, the note on a document that isn't clean, the page of a document whose pages can't be shown, the certificate of completion ("Certificado de finalización", "Certificado de conclusão"), the seal's ring, the audit trail, and "Verify it yourself, without us".
+- Dates are formatted by the renderer with its own month names ("October 12, 2026, 14:03:22 UTC", "12 de octubre de 2026, 14:03:22 UTC", "12 de outubro de 2026, 14:03:22 UTC"; on the stamp "Oct 12, 2026 UTC", "12 oct 2026 UTC", "12 out 2026 UTC"), never by an engine's locale data, so every engine makes the same bytes.
+- Everything is laid out by renderer v3's rules, measured in the words of the language: the stamp's text is as large as fits, at most 5 points and at least 4, and a field too small for it leaves out the label, then the day, then the code. Portuguese's label is the widest line of a stamp: a signature field narrower than 132 points and 37 to 63 points tall keeps its code, day and QR code but not its label (English and Spanish keep it from 130.52 points).
+- Every character of every language is one `charset-v3.ts` lists, in Helvetica's WinAnsi encoding where the document's pages carry it and in Instrument Sans and JetBrains Mono on the certificate pages.
+- In English, renderer v4 makes exactly renderer v3's bytes: `npm test` renders every one of renderer v3's cases with renderer v4 and compares them with v3's.
+
+The verifier shows its own results in the visitor's choice of English, Spanish or Portuguese, and follows the language a loaded record's details name unless the visitor chose one; no check reads the language it shows.
+
 
 ## Format v1 (`attest.agreement_evidence.v1`)
 
@@ -368,7 +384,7 @@ The v3 formats (`attest.receipt_evidence.v3`, `attest.certificate_evidence.v3`, 
 - anchors that may name `chainId` 8453, checked on Base exactly as anchors on Horizen were checked there;
 - an optional member `horizen`, a proof of Attest's registries on Horizen, below.
 
-An agreement v7 record names no renderer of its own: its pages are re-made with the renderer its anchored completion details name (`attest.render.v2` or `attest.render.v3`). Its `visibleCopy.chainId` is the chain the pages name (the signed state's anchor chain, or the chain Attest anchored on when the copy was made before that anchor existed): it must be 8453 or 26514 and, when `anchor` is present, equal `anchor.chainId` (26514 when it names none). The renderer is given it as `agreement.anchorChainId`, and the pages name Base for 8453 and Horizen for 26514 (the seal's ring, the "Anchored on" fact, and the anchor step of "How to verify"). For v5 and v6 records the renderer is given no chain: their pages name Horizen, as they always have. Verifiers from 1.7.0 accept an anchor on 8453 or 26514 in any format version.
+An agreement v7 record names no renderer of its own: its pages are re-made with the renderer its anchored completion details name (`attest.render.v2`, `attest.render.v3`, or, from verifier 1.8.0, `attest.render.v4`). Its `visibleCopy.chainId` is the chain the pages name (the signed state's anchor chain, or the chain Attest anchored on when the copy was made before that anchor existed): it must be 8453 or 26514 and, when `anchor` is present, equal `anchor.chainId` (26514 when it names none). The renderer is given it as `agreement.anchorChainId`, and the pages name Base for 8453 and Horizen for 26514 (the seal's ring, the "Anchored on" fact, and the anchor step of "How to verify"). For v5 and v6 records the renderer is given no chain: their pages name Horizen, as they always have. Verifiers from 1.7.0 accept an anchor on 8453 or 26514 in any format version.
 
 ## The Horizen proof (`attest.horizen_proof.v1`)
 

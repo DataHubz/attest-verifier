@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.8.0 (2026-12-13)
+
+Signed copies in Spanish and Brazilian Portuguese: renderer v4, and this verifier in English, Spanish and Portuguese.
+
+- Renderer v4 (`attest.render.v4`, `src/renderer/v4.ts`, byte for byte the one Attest's app seals with): renderer v3's pages, with everything Attest prints in the agreement's language, which the completion details name in a new member, `locale` ("en", "es" or "pt-BR"; none is English): the stamp's label ("Firmado con Attest", "Assinado com Attest") and day, the seal line, the note on a document that isn't clean, the page of a document whose pages can't be shown, the certificate of completion, the seal's ring, the audit trail and the page on verifying it without Attest. Dates use the renderer's own month names, so every engine makes the same bytes. Layout, fonts, the document check and its protection are renderer v3's, unchanged; the stamp's text shrinks and leaves out the label, the day and the code by v3's rules, measured in each language's words. In English, renderer v4 makes exactly renderer v3's bytes.
+- Its copies and certificates carry evidence v7, re-made with the renderer the anchored details name. A v5 or v6 record that names renderer v4 fails. The details' `locale` must be one of the three for renderer v4, and absent for renderers v2 and v3 (Attest never records one for them).
+- The verifier's own page is in English, Spanish and Portuguese: the visitor's browser language among the three, a switcher at the top, and the language of a loaded record whose details name one, unless the visitor chose. Results switch language without being checked again. The messages are in `src/ui-text.js`, keyed by their English text; a few low-level reasons (a PDF structure's exact fault, a node's error) stay in English. No check reads the page's language. The page is about 0.21 MB larger.
+- `npm test` also renders renderer v4's fixtures (`test/renderer/v4/`) in English, Spanish and Portuguese to the exact bytes Attest's app makes (the tester's agreement in every variant with every kind of audit step, a field of every size and fields down to slivers where the stamp's text shrinks away, a document that isn't clean and its certificate, files whose pages can't be shown, an agreement on Base, one before its anchor and without a code, twenty signers and sixty steps), again without the built-ins newer than ES2020; renders every renderer v3 case with renderer v4 in English and gets v3's bytes; checks that each language's pages carry its words and none of English's, that every character of every language is printable in the font that draws it, and that a language Attest doesn't print is refused. The same fixtures render to the same bytes in the built page in Chromium, WebKit and Firefox.
+
+Attest serves this release, and completes agreements with renderer v4, only once its build is anchored by Attest's platform organization: until then it serves 1.7.1 and completes with renderer v3.
+
 ## 1.7.1 (2026-10-25)
 
 Agreement proofs made since Attest anchors on Base verify here, and a proof against a root of its own fails.

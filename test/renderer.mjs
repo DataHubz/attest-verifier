@@ -9,6 +9,14 @@
 // them), encrypted documents, and files that can't be read or decrypted, each given a copy.
 // Renderer v3's cases are rendered again with every built-in newer than ES2020 removed and a wrong Math.sumPrecise
 // installed: the same bytes, so a browser without them re-makes the same copy.
+// Renderer v4 (test/renderer/v4): renderer v3's pages in the agreement's language. In English it is renderer v3, byte
+// for byte: every one of renderer v3's cases, without a language and with "en", renders to v3's expected bytes. Its own
+// cases, in English, Spanish and Brazilian Portuguese (the tester's agreement in every variant with an audit trail of
+// every kind of step, a field of every size and fields down to slivers where the stamp's text shrinks and leaves out
+// its label, day and code, a document that isn't clean and its certificate, files whose pages can't be shown, an
+// agreement on Base, one before its anchor and without a code, twenty signers and sixty steps), render to the exact
+// bytes Attest's app makes, again without the recent built-ins; their text is in their language only, every character
+// of every language's tables is printable in the font that draws it, and a language Attest doesn't print is refused.
 import { build } from "esbuild";
 import { readFileSync, rmSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -113,6 +121,116 @@ for (const [version, dir] of [["v2", "test/renderer"], ["v3", "test/renderer/v3"
     for (const [o, k, d] of saved) Object.defineProperty(o, k, d);
   }
   console.log(`renderer v3 without the ${saved.length} built-ins newer than ES2020 this engine has, and a wrong Math.sumPrecise: ${cases.length - old}/${cases.length} byte for byte`);
+  failed += old;
+  total += cases.length;
+}
+
+// ---- Renderer v4 ---------------------------------------------------------------------------------------------
+{
+  const file = path.join(path.dirname(new URL(import.meta.url).pathname), `.renderer-v4-${process.pid}.cjs`);
+  await build({ entryPoints: ["src/renderer/v4.ts"], bundle: true, platform: "node", format: "cjs", outfile: file, logLevel: "error", external: ["pdf-lib", "@pdf-lib/fontkit", "qrcode"] });
+  const mod = require(file);
+  rmSync(file);
+  const { renderV4, activeContent, TEXT_V4, LOCALES_V4 } = mod;
+  const own = () => ({ sans: new Uint8Array(fonts.sans), bold: new Uint8Array(fonts.bold), mono: new Uint8Array(fonts.mono), noto: new Uint8Array(fonts.noto), notoBold: new Uint8Array(fonts.notoBold) });
+  const inputOf = (c, details) => ({ ...c.input, details: details ?? c.input.details, original: c.input.original === null ? null : new Uint8Array(Buffer.from(c.input.original, "base64")), fonts: own() });
+  const sha = (b) => createHash("sha256").update(b).digest("hex");
+  // 1. In English, renderer v3's bytes: every v3 case, without a language and with "en".
+  const v3 = JSON.parse(readFileSync("test/renderer/v3/cases.json", "utf8")).cases;
+  const v3expected = JSON.parse(readFileSync("test/renderer/v3/expected.json", "utf8"));
+  let english = 0;
+  for (const c of v3) {
+    const { renderer: _r, ...rest } = c.input.details;
+    for (const details of [{ ...rest, renderer: "attest.render.v4" }, { ...rest, renderer: "attest.render.v4", locale: "en" }]) {
+      const h = sha(await renderV4(inputOf(c, details)));
+      if (h !== v3expected[c.name]) { english++; console.log(`FAIL v4 in English ${c.name}${details.locale ? " (en)" : ""}: ${h}, expected renderer v3's ${v3expected[c.name]}`); }
+    }
+  }
+  console.log(`renderer v4 in English: ${2 * v3.length - english}/${2 * v3.length} renderer v3 cases byte for byte (without a language and with "en")`);
+  failed += english;
+  total += 2 * v3.length;
+  // 2. Its own cases, in each language.
+  const { cases } = JSON.parse(readFileSync("test/renderer/v4/cases.json", "utf8"));
+  const expected = JSON.parse(readFileSync("test/renderer/v4/expected.json", "utf8"));
+  const { PDFPage } = require("pdf-lib");
+  const draw = PDFPage.prototype.drawText;
+  let bad = 0;
+  const byLocale = {};
+  for (const c of cases) {
+    const drawn = [];
+    PDFPage.prototype.drawText = function (text, options) { drawn.push(String(text)); return draw.call(this, text, options); };
+    let bytes;
+    try { bytes = await renderV4(inputOf(c)); } finally { PDFPage.prototype.drawText = draw; }
+    if (sha(bytes) !== expected[c.name]) { bad++; console.log(`FAIL v4 ${c.name}: ${sha(bytes)}, expected ${expected[c.name]}`); }
+    const left = activeContent(await PDFDocument.load(bytes));
+    if (left.length) { bad++; console.log(`FAIL v4 ${c.name}: active content left (${[...new Set(left)].join(", ")})`); }
+    const locale = c.input.details.locale || "en";
+    (byLocale[locale] ??= []).push(drawn.join("\n"));
+  }
+  console.log(`renderer v4: ${cases.length - bad}/${cases.length} byte for byte, in ${Object.keys(byLocale).join(", ")}`);
+  failed += bad;
+  total += cases.length;
+  // 3. Each language's pages say its words, and none of English's.
+  const ENGLISH = ["Signed with Attest", "Certificate of completion", "Audit trail", "Sealed by DataHubz Attest", "verify at ", "Verify it yourself", "Signatures", "Zero-knowledge proofs", "Anchored on ", "The signed document", "Some PDF readers", "January", "September", "Trust the cryptography"];
+  const checks = [];
+  for (const l of LOCALES_V4) {
+    const t = TEXT_V4[l];
+    const text = (byLocale[l] || []).join("\n");
+    const words = [t.stampLabel, t.certificate, t.auditTrail, t.verifyTitle, t.signatures, t.notClean, t.unreadable.title, t.verifyFooter, t.sealLine(null, "").split("  ·  ")[0]];
+    checks.push([words.every((w) => text.includes(w)), `${l}: the pages print its words (${t.stampLabel}, ${t.certificate}, ${t.auditTrail}, ...)`]);
+    if (l !== "en") checks.push([!ENGLISH.some((w) => text.includes(w)), `${l}: the pages print none of English's (${ENGLISH.filter((w) => text.includes(w)).join(", ") || "none"})`]);
+  }
+  // 4. Every character of every table is printable: in Helvetica's WinAnsi encoding for what the document's pages carry,
+  // and in the certificate fonts for the rest (and every one is one charset-v3.ts lists).
+  {
+    const { PDFDocument: Doc, StandardFonts } = require("pdf-lib");
+    const fontkit = require("@pdf-lib/fontkit");
+    const doc = await Doc.create();
+    doc.registerFontkit(fontkit);
+    const helv = await doc.embedFont(StandardFonts.Helvetica), helvBold = await doc.embedFont(StandardFonts.HelveticaBold);
+    const sets = await Promise.all([fonts.sans, fonts.bold, fonts.mono].map(async (b) => new Set((await doc.embedFont(new Uint8Array(b), { subset: true })).getCharacterSet())));
+    const strings = (t) => {
+      const sample = { completionHash: "c".repeat(64), tx: "0x" + "d".repeat(64), chain: "Horizen" };
+      const fns = [t.utc("2026", 3, 28, "12:00:00"), ...Array.from({ length: 12 }, (_, k) => t.utc("2026", k + 1, 28, "12:00:00") + t.day("2026", k + 1, 28)), t.untitled("agr_x"), t.partiesValue(1), t.partiesValue(3), t.anchoredOn("Base"), t.signedOn("x"), t.ring("HORIZEN"), t.ring("BASE"), ...Object.values(t.events).map((f) => f("x")), ...t.steps(true, "e".repeat(64), sample).flat(), ...t.steps(false, "e".repeat(64), { ...sample, tx: null }).flat()];
+      return [...fns, ...Object.values(t).filter((v) => typeof v === "string"), ...Object.values(t.unreadable).filter((v) => typeof v === "string")];
+    };
+    const onPages = (t) => [t.stampLabel, t.initialsLabel, t.sealLine("ATT-0000-0000", "https://attest.datahubz.com/v/x"), t.notClean, t.unreadable.title, t.unreadable.password, t.unreadable.unsupported, t.unreadable.damaged, t.unreadable.attached("e", true), ...Array.from({ length: 12 }, (_, k) => `${t.day("2026", k + 1, 28)} UTC`)];
+    const enc = (f, s) => { try { f.encodeText(s); return true; } catch { return false; } };
+    for (const l of LOCALES_V4) {
+      const t = TEXT_V4[l];
+      const missing = new Set();
+      for (const s of onPages(t)) if (!enc(helv, s) || !enc(helvBold, s)) missing.add(s);
+      for (const s of strings(t)) for (const ch of s) if (!sets.every((set) => set.has(ch.codePointAt(0)))) missing.add(ch);
+      checks.push([missing.size === 0, `${l}: every character is printable in the font that draws it${missing.size ? ` (not: ${[...missing].join(" | ").slice(0, 200)})` : ""}`]);
+    }
+  }
+  // 5. A language Attest doesn't print is refused, never guessed.
+  for (const locale of ["fr", "EN", "pt-br", "", null, 1]) {
+    const c = cases.find((x) => x.name.endsWith("lan-pages"));
+    const refused = await renderV4(inputOf(c, { ...c.input.details, locale })).then(() => false, () => true);
+    checks.push([refused, `a language Attest doesn't print (${JSON.stringify(locale)}) is refused`]);
+  }
+  for (const [ok, what] of checks) if (!ok) { failed++; console.log(`FAIL v4: ${what}`); }
+  console.log(`renderer v4, its words: ${checks.filter(([ok]) => ok).length}/${checks.length}`);
+  total += checks.length;
+  // 6. The same bytes in an older engine (as for renderer v3 above).
+  const typed = Object.getPrototypeOf(Uint8Array.prototype);
+  const recent = [[Math, "sumPrecise"], [String.prototype, "replaceAll"], [String.prototype, "at"], [String.prototype, "isWellFormed"], [String.prototype, "toWellFormed"], ...["at", "findLast", "findLastIndex", "toSorted", "toReversed", "toSpliced", "with"].map((k) => [Array.prototype, k]), ...["at", "findLast", "findLastIndex", "toSorted", "toReversed", "with"].map((k) => [typed, k]), [Object, "hasOwn"], [Object, "groupBy"], [globalThis, "structuredClone"]];
+  const saved = recent.filter(([o, k]) => Object.prototype.hasOwnProperty.call(o, k)).map(([o, k]) => [o, k, Object.getOwnPropertyDescriptor(o, k)]);
+  for (const [o, k] of saved) delete o[k];
+  Object.defineProperty(Math, "sumPrecise", { value: () => 1234.5, configurable: true, writable: true });
+  let old = 0;
+  try {
+    for (const c of cases) {
+      let h;
+      try { h = sha(await renderV4(inputOf(c))); } catch (e) { h = String(e); }
+      if (h !== expected[c.name]) { old++; console.log(`FAIL v4 ${c.name} without recent built-ins: ${h.slice(0, 120)}`); }
+    }
+  } finally {
+    delete Math.sumPrecise;
+    for (const [o, k, d] of saved) Object.defineProperty(o, k, d);
+  }
+  console.log(`renderer v4 without the ${saved.length} built-ins newer than ES2020 this engine has, and a wrong Math.sumPrecise: ${cases.length - old}/${cases.length} byte for byte`);
   failed += old;
   total += cases.length;
 }

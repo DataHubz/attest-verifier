@@ -73,6 +73,8 @@ const context = vm.createContext({
   document: { getElementById: element }, TextEncoder, TextDecoder, crypto, atob, btoa, fetch: fetchMock, URL, Blob, Response, AbortSignal, console,
 });
 vm.runInContext(readFileSync(new URL("../src/main.js", import.meta.url), "utf8"), context, { filename: "main.js" });
+// Results hold messages (the page shows them in its language): read here as their English text.
+vm.runInContext("var asText = (r) => ({ ...r, title: tr(r.title), detail: tr(r.detail) });", context);
 const run = async (code, input) => {
   context.input = input;
   return vm.runInContext(`(async () => { ${code} })()`, context);
@@ -134,7 +136,7 @@ const proofCase = async (anchor, root = "1e".repeat(32), dateISO = "2026-10-25")
    try {
      const sig = [BigInt("0x" + input.root).toString(), await fieldOf("a@example.com"), await fieldOf("b@example.com"), "20751", await fieldOf("attest.identity.v1")];
      const said = await checkAgreementProof({ circuit: "agreement_with_party", publicSignals: sig, proof: {}, revealed: { party: "a@example.com", counterparty: "b@example.com", dateISO: input.dateISO } }, { value: "0x" + input.root, anchor: input.anchor }, "The proof");
-     return { said, results };
+     return { said: said == null ? said : tr(said), results: results.map(asText) };
    } finally { groth16 = real; }`,
   { root, anchor, dateISO },
 );
@@ -199,7 +201,7 @@ await test("an agreement proof whose root names no anchor yet waits, and claims 
 
 await test("an anchor named by its Horizen transaction verifies with Horizen stopped, and says the transaction wasn't read", async () => {
   await fresh([clone()]);
-  const r = await run("return onChain('The receipt', input.value, { txHash: input.txHash, chainId: 26514 }).then((x) => ({ x, results }));", { value: fx.v3.value.slice(2), txHash: fx.v3.txHash });
+  const r = await run("return onChain('The receipt', input.value, { txHash: input.txHash, chainId: 26514 }).then((x) => ({ x, results: results.map(asText) }));", { value: fx.v3.value.slice(2), txHash: fx.v3.txHash });
   assert(r.x && r.x.wallet === fx.v3.wallet, JSON.stringify(r.results));
   assert(r.results.length === 1 && r.results[0].state === "ok" && /not read: Horizen stopped/.test(r.results[0].detail) && /dispute game #52/.test(r.results[0].detail), JSON.stringify(r.results));
 });
@@ -213,26 +215,26 @@ await test("a Horizen node, while one answers, is read like Base's", async () =>
 
 await test("receipt evidence v3 carrying a Horizen proof verifies end to end", async () => {
   const ev = { format: "attest.receipt_evidence.v3", receipt: { id: "rcpt_01TEST", sha256: fx.v3.value.slice(2) }, anchor: { type: "value", chainId: 26514, txHash: fx.v3.txHash, from: fx.v3.wallet }, horizen: clone() };
-  const r = await run("return verify(input, { pdf: null, outer: null }).then(() => results);", ev);
+  const r = await run("return verify(input, { pdf: null, outer: null }).then(() => results.map(asText));", ev);
   const anchor = r.find((x) => x.title.startsWith("The receipt"));
   assert(anchor && anchor.state === "ok" && !r.some((x) => x.state === "bad" || x.state === "warn"), JSON.stringify(r));
 });
 
 await test("an anchor on another chain fails, and a newer format is reported as newer", async () => {
-  const r = await run("return verify(input, { pdf: null, outer: null }).then(() => results);", { format: "attest.receipt_evidence.v3", receipt: { id: "rcpt_01TEST", sha256: fx.v3.value.slice(2) }, anchor: { type: "value", chainId: 1, txHash: fx.v3.txHash, from: fx.v3.wallet } });
+  const r = await run("return verify(input, { pdf: null, outer: null }).then(() => results.map(asText));", { format: "attest.receipt_evidence.v3", receipt: { id: "rcpt_01TEST", sha256: fx.v3.value.slice(2) }, anchor: { type: "value", chainId: 1, txHash: fx.v3.txHash, from: fx.v3.wallet } });
   assert(r.some((x) => x.state === "bad" && /not on Base or Horizen/.test(x.title)), JSON.stringify(r));
-  const n = await run("return verify(input, { pdf: null, outer: null }).then(() => results);", { format: "attest.receipt_evidence.v4" });
+  const n = await run("return verify(input, { pdf: null, outer: null }).then(() => results.map(asText));", { format: "attest.receipt_evidence.v4" });
   assert(n.length === 1 && /newer evidence format/.test(n[0].title), JSON.stringify(n));
 });
 
 await test("agreement evidence v7: the pages' chain must be Base or Horizen, and the signed state's anchor chain", async () => {
   const ev = (visibleCopy, anchor) => ({ format: "attest.agreement_evidence.v7", agreementId: "agr_TEST", document: { sha256: "a".repeat(64) }, signers: [{ commitment: "c", statement: "{}" }], details: "{}", visibleCopy, anchor });
   const titles = (r) => r.filter((x) => x.state === "bad").map((x) => x.title).join(" | ");
-  const other = await run("return verify(input, { pdf: null, outer: null }).then(() => results);", ev({ chainId: 1 }, null));
+  const other = await run("return verify(input, { pdf: null, outer: null }).then(() => results.map(asText));", ev({ chainId: 1 }, null));
   assert(/The pages name a chain Attest doesn't anchor on/.test(titles(other)), titles(other));
-  const mismatch = await run("return verify(input, { pdf: null, outer: null }).then(() => results);", ev({ chainId: 8453 }, { merkleRoot: "b".repeat(64) }));
+  const mismatch = await run("return verify(input, { pdf: null, outer: null }).then(() => results.map(asText));", ev({ chainId: 8453 }, { merkleRoot: "b".repeat(64) }));
   assert(/another chain than the signed state's anchor/.test(titles(mismatch)), titles(mismatch));
-  const same = await run("return verify(input, { pdf: null, outer: null }).then(() => results);", ev({ chainId: 26514 }, { merkleRoot: "b".repeat(64) }));
+  const same = await run("return verify(input, { pdf: null, outer: null }).then(() => results.map(asText));", ev({ chainId: 26514 }, { merkleRoot: "b".repeat(64) }));
   assert(!/chain/.test(titles(same)), titles(same));
 });
 
@@ -324,7 +326,7 @@ await test("a proof that says it is of another chain is refused", async () => {
 await test("a game that hasn't resolved is reported as pending, with when it resolves", async () => {
   base.status = 0;
   await fresh([clone()]);
-  const r = await run("return onChain('The receipt', input.value, { wallet: input.wallet, chainId: 26514 }).then((x) => ({ x, results }));", { value: fx.v3.value.slice(2), wallet: fx.v3.wallet });
+  const r = await run("return onChain('The receipt', input.value, { wallet: input.wallet, chainId: 26514 }).then((x) => ({ x, results: results.map(asText) }));", { value: fx.v3.value.slice(2), wallet: fx.v3.wallet });
   const w = r.results[0];
   assert(r.x && w.state === "warn" && w.title.includes(at(fx.game.createdAt + 302400).replace("T", " ").replace(/\.\d+Z$/, " UTC")), JSON.stringify(r.results));
 });
@@ -351,7 +353,7 @@ await test("a refused proof from the archive isn't used", async () => {
 await test("with no Horizen node, proof or archive, the check says it couldn't run, never 'not anchored'", async () => {
   archive.status = 503;
   await fresh([]);
-  const r = await run("return onChain('The receipt', input.value, { wallet: input.wallet }).then(() => results);", { value: fx.v3.value.slice(2), wallet: fx.v3.wallet });
+  const r = await run("return onChain('The receipt', input.value, { wallet: input.wallet }).then(() => results.map(asText));", { value: fx.v3.value.slice(2), wallet: fx.v3.wallet });
   assert(r.length === 1 && r[0].state === "warn" && /Horizen stopped/.test(r[0].detail), JSON.stringify(r));
 });
 

@@ -1,8 +1,8 @@
 {
-  "version": "1.7.1",
-  "released": "2026-10-25",
+  "version": "1.8.0",
+  "released": "2026-12-13",
   "formats": { "agreement": [1, 2, 3, 4, 5, 6, 7], "receipt": [1, 2, 3], "certificate": [1, 2, 3], "card": [1, 2, 3], "proof": [1, 2, 3], "analytics": [1, 2, 3] },
-  "sha256": "229b24bb0d7af9017384a64f34b804d487dc8eb2a030f1ec3b5ed9d32dd3273b",
-  "url": "https://attest.datahubz.com/attest-verifier/1.7.1.html",
-  "source": "https://github.com/DataHubz/attest-verifier/releases/tag/v1.7.1"
+  "sha256": "e7911f682bbff6da09d0793154f82024edada9a1d098973baa46a525d7df22fd",
+  "url": "https://attest.datahubz.com/attest-verifier/1.8.0.html",
+  "source": "https://github.com/DataHubz/attest-verifier/releases/tag/v1.8.0"
 }
