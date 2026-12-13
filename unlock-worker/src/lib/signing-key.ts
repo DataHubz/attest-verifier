@@ -16,6 +16,7 @@
  *
  * Shared by the browser, the service worker and the server.
  */
+import { LocalizedError } from "@/lib/send/localized-error";
 
 const subtle = () => globalThis.crypto.subtle;
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -69,7 +70,8 @@ export async function newSigningKey(encPkcs8: Uint8Array): Promise<{ signPublicK
   return { signPublicKey: b64(spki), wrapped: { ct: b64(ct), iv: b64(iv) } };
 }
 
-export class SigningKeyError extends Error {}
+/** `message` in English; `msg` the same by key, for the page's language (errorText, src/i18n/keyed-error.ts). */
+export class SigningKeyError extends LocalizedError {}
 
 /**
  * Open the signing key with the unlocked encryption key, and check it is the private half of `signPublicKey` (a probe
@@ -85,12 +87,12 @@ export async function openSigningKey(encPkcs8: Uint8Array, signPublicKey: string
       unb64(wrapped.ct) as unknown as BufferSource
     );
   } catch {
-    throw new SigningKeyError("Your signing key doesn't open with your key.");
+    throw new SigningKeyError("Your signing key doesn't open with your key.", { key: "shared.signingKeyDoesntOpen" });
   }
   const key = await subtle().importKey("pkcs8", pkcs8, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
   const probe = `attest.signing-key.probe|${signPublicKey}`;
   if (!(await verifyText(signPublicKey, await signText(key, probe), probe))) {
-    throw new SigningKeyError("Your signing key isn't the one your account lists.");
+    throw new SigningKeyError("Your signing key isn't the one your account lists.", { key: "shared.signingKeyNotListed" });
   }
   return key;
 }

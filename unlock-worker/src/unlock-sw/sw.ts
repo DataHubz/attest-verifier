@@ -11,11 +11,11 @@
  */
 import { onAlarm } from "@/lib/key-directory-client";
 import { deviceFetch, deviceState, runDeviceUnlock, type DeviceRunResult } from "@/lib/unlock/device";
-import { noticesFor, type Notice } from "@/lib/unlock/notices";
+import { noticeLocale, noticesFor, workerNotice, type Notice } from "@/lib/unlock/notices";
 
 declare const self: ServiceWorkerGlobalScope;
 
-export const UNLOCK_WORKER_VERSION = "1.5.0";
+export const UNLOCK_WORKER_VERSION = "1.6.0";
 const RUN_MS = 15_000;
 
 self.addEventListener("install", () => {
@@ -46,17 +46,20 @@ async function show(n: Notice) {
 async function run(trigger: "push" | "check") {
   const result = await Promise.race([runDeviceUnlock({ deadline: Date.now() + RUN_MS, wait: trigger === "push" }).catch((e): DeviceRunResult => ({ status: "error", message: e instanceof Error ? e.message : "error" })), timeout(RUN_MS + 3000)]);
   await tellPages(result).catch(() => {});
+  // The account's language as the app stored it on this device (the run's, else the state's), else the device's own.
+  const stored = result.status === "done" ? result.locale : (await deviceState().catch(() => null))?.locale;
+  const locale = noticeLocale(stored, self.navigator?.language);
   let notices: Notice[] = [];
   if (result.status === "done") {
-    notices = noticesFor(trigger === "push" ? result.outcomes : result.outcomes.filter((o) => o.kind === "unlocked" || o.kind === "held" || o.kind === "refused"), trigger === "push" ? result.recent : [], { hideTitles: result.hideTitles });
+    notices = noticesFor(trigger === "push" ? result.outcomes : result.outcomes.filter((o) => o.kind === "unlocked" || o.kind === "held" || o.kind === "refused"), trigger === "push" ? result.recent : [], { hideTitles: result.hideTitles, locale });
   } else if (result.status === "off" && trigger === "push") {
-    notices = [{ title: "This device no longer unlocks documents", body: "It was turned off. You can turn it back on from your Security page.", tag: "unlock-device", url: "/dashboard/security" }];
+    notices = [workerNotice("off", locale)];
   } else if (result.status === "error" && trigger === "push") {
-    notices = [{ title: "Tap to finish unlocking", body: "A document is waiting to be unlocked for a new signer. Tap to open Attest, and it finishes there.", tag: "unlock-check", url: "/dashboard/agreements" }];
+    notices = [workerNotice("error", locale)];
   }
   // Every push shows a notification (Chrome requires it, Safari drops the subscription otherwise).
   if (trigger === "push" && notices.length === 0) {
-    notices = [{ title: "Nothing to unlock right now", body: "Attest asked this device to check, and nothing is waiting for a new signer.", tag: "unlock-check", url: "/dashboard/agreements" }];
+    notices = [workerNotice("nothing", locale)];
   }
   for (const n of notices) await show(n).catch(() => {});
 }

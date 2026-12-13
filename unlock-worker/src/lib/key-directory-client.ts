@@ -1,5 +1,6 @@
 "use client";
 
+import { LocalizedError } from "@/lib/send/localized-error";
 import { smtVerify, type SmtProof } from "@/lib/smt";
 import { migrateLegacyTrustState, trustStore } from "@/lib/trust-store";
 
@@ -46,7 +47,8 @@ declare const verified: unique symbol;
 /** A public key checked against the directory. Encryption to other people accepts only these. */
 export type VerifiedKey = { readonly publicKey: string; readonly fingerprint: string; readonly emailHash: string; readonly [verified]: true };
 
-export class KeyDirectoryError extends Error {}
+/** `message` in English; `msg` the same by key, for the page's language (errorText, src/i18n/keyed-error.ts). */
+export class KeyDirectoryError extends LocalizedError {}
 /**
  * What Attest answered contradicts the chain or this device's own record (a key that isn't the one listed, a root that
  * isn't the one on chain, a rollback, a root withheld for too long): never a passing condition, and never retried as if
@@ -56,7 +58,7 @@ export class KeyDirectoryRefusal extends KeyDirectoryError {}
 /** Someone's key differs from the one this device saw for them before. */
 export class KeyChangedError extends KeyDirectoryError {
   constructor(public readonly emailHash: string, public readonly pinned: string, public readonly now: string) {
-    super("This person's encryption key changed since you last shared with them. Confirm it with them before sharing.");
+    super("This person's encryption key changed since you last shared with them. Confirm it with them before sharing.", { key: "shared.keyChanged" });
   }
 }
 /**
@@ -65,7 +67,10 @@ export class KeyChangedError extends KeyDirectoryError {
  */
 export class KeyRolledBackError extends KeyDirectoryRefusal {
   constructor(public readonly emailHash: string, public readonly email: string | undefined, public readonly listed: string, public readonly newer: string) {
-    super(`Attest's key directory lists an earlier key for ${email ?? "this person"} again, after this device saw it replaced. Nothing was shared, and DataHubz was notified.`);
+    super(
+      `Attest's key directory lists an earlier key for ${email ?? "this person"} again, after this device saw it replaced. Nothing was shared, and DataHubz was notified.`,
+      email ? { key: "shared.keyRolledBack", vars: { email } } : { key: "shared.keyRolledBackSomeone" }
+    );
   }
 }
 
@@ -164,7 +169,7 @@ export interface DirectorySource {
 async function postJson<T>(url: string, body: unknown): Promise<T> {
   const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const d = (await res.json().catch(() => ({}))) as T & { error?: { message?: string } };
-  if (!res.ok) throw new KeyDirectoryError(d.error?.message ?? "The key directory couldn't be reached.");
+  if (!res.ok) throw d.error?.message ? new KeyDirectoryError(d.error.message) : new KeyDirectoryError("The key directory couldn't be reached.", { key: "shared.dirUnreachable" });
   return d;
 }
 
@@ -280,7 +285,7 @@ export async function newestRootChecked(): Promise<number> {
  * rollback, or when it lasts). This alone doesn't clear a key for encryption (see verifyKeys).
  */
 export async function directoryKeys(parties: Party[], source: DirectorySource = sessionDirectory): Promise<DirectoryKey[]> {
-  if (!keyDirectoryEnabled()) throw new KeyDirectoryError("The key directory isn't configured, so keys can't be verified.");
+  if (!keyDirectoryEnabled()) throw new KeyDirectoryError("The key directory isn't configured, so keys can't be verified.", { key: "shared.dirNotConfigured" });
   const withHash = await Promise.all(parties.map(async (p) => ({ ...p, h: p.emailHash ?? (await emailHashOf(p.email ?? "")), fp: await keyFingerprintOf(p.publicKey) })));
   const hashes = [...new Set(withHash.map((p) => p.h))];
   // No root published yet (the first key moments ago): publish, then ask again.
@@ -327,7 +332,7 @@ export async function directoryKeys(parties: Party[], source: DirectorySource = 
         await raiseDirectoryAlarm(`${DIRECTORY_CHAIN} holds root #${differing} (and up to #${newest}); Attest has served root #${data.seq} for ${Math.round(lag / 60_000)} minutes since this device saw it`);
         throw new KeyDirectoryRefusal(`Attest isn't serving the newest key directory root published on ${DIRECTORY_CHAIN}. Nothing was shared, and DataHubz was notified.`);
       }
-      throw new KeyDirectoryError("Attest's key directory is still publishing a new root. Nothing was shared yet: try again in a minute.");
+      throw new KeyDirectoryError("Attest's key directory is still publishing a new root. Nothing was shared yet: try again in a minute.", { key: "shared.dirPublishing" });
     }
   }
   await s.update<number>(scoped("rootSeen"), (cur) => Math.max(cur ?? -1, data.seq));

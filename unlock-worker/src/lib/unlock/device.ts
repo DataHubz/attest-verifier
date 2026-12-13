@@ -42,6 +42,8 @@ export interface DeviceState {
   label: string;
   /** Lock-screen notifications leave the document's title out (D4). */
   hideTitles: boolean;
+  /** The account's language ("en", "es", "pt-BR") as the app last stored it here: the worker's notices are in it. */
+  locale?: string;
   enrolledAt: number;
   /** A key the device list named for this device that it doesn't hold, already reported and registered for again. */
   unheldKey?: string;
@@ -229,7 +231,7 @@ async function dropRetiredKeys(copyKeys: string[]) {
 // ---- the run ----------------------------------------------------------------------------------------------------------
 
 export type DeviceRunResult =
-  | { status: "done"; outcomes: Outcome[]; recent: RecentUnlock[]; label: string; hideTitles: boolean }
+  | { status: "done"; outcomes: Outcome[]; recent: RecentUnlock[]; label: string; hideTitles: boolean; locale?: string }
   | { status: "off"; reason: string }
   | { status: "none" }
   | { status: "error"; message: string };
@@ -317,7 +319,7 @@ export async function runDeviceUnlock(opts: { deadline: number; wait?: boolean }
     );
     if (pending.copyKeys) await dropRetiredKeys(pending.copyKeys).catch(() => {});
     if (Date.now() < opts.deadline - 3000) await prepareNextKey((await deviceState()) ?? now).catch(() => {});
-    return { status: "done", outcomes, recent: pending.recent, label: now.label, hideTitles: now.hideTitles };
+    return { status: "done", outcomes, recent: pending.recent, label: now.label, hideTitles: now.hideTitles, locale: now.locale };
   }, opts.wait === true);
-  return r ?? { status: "done", outcomes: [], recent: [], label: first.label, hideTitles: first.hideTitles };
+  return r ?? { status: "done", outcomes: [], recent: [], label: first.label, hideTitles: first.hideTitles, locale: first.locale };
 }

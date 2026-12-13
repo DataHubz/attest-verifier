@@ -112,8 +112,12 @@ export async function encryptWithKey(bytes: Uint8Array, dek: Uint8Array): Promis
   return { ct: b64encode(ct), iv: b64encode(iv) };
 }
 export async function decryptDocument(ctB64: string, ivB64: string, dek: Uint8Array): Promise<Uint8Array> {
+  return decryptBytes(b64decode(ctB64), ivB64, dek);
+}
+/** decryptDocument for ciphertext held as bytes (an object downloaded from storage). */
+export async function decryptBytes(ct: Uint8Array, ivB64: string, dek: Uint8Array): Promise<Uint8Array> {
   const key = await subtle.importKey("raw", dek as unknown as BufferSource, "AES-GCM", false, ["decrypt"]);
-  const pt = await subtle.decrypt({ name: "AES-GCM", iv: b64decode(ivB64) as unknown as BufferSource }, key, b64decode(ctB64) as unknown as BufferSource);
+  const pt = await subtle.decrypt({ name: "AES-GCM", iv: b64decode(ivB64) as unknown as BufferSource }, key, ct as unknown as BufferSource);
   return new Uint8Array(pt);
 }
 
