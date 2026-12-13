@@ -15,7 +15,7 @@ permissions:
 
 env:
   # Unlock worker 1.5.0, released 2026-12-12.
-  EXPECT: ce9233f994bc21b08d6348d7d4d2e8c1f5c81023c7528441c44f865fbae24e8a
+  EXPECT: fd514ee227ec40f57621a07c116e01a9fa39b60e1cf7478835dd6f7d5fcb0c1e
 
 jobs:
   check:
