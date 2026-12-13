@@ -215,7 +215,15 @@ for (const [version, dir] of [["v2", "test/renderer"], ["v3", "test/renderer/v3"
   total += checks.length;
   // 6. The same bytes in an older engine (as for renderer v3 above).
   const typed = Object.getPrototypeOf(Uint8Array.prototype);
-  const recent = [[Math, "sumPrecise"], [String.prototype, "replaceAll"], [String.prototype, "at"], [String.prototype, "isWellFormed"], [String.prototype, "toWellFormed"], ...["at", "findLast", "findLastIndex", "toSorted", "toReversed", "toSpliced", "with"].map((k) => [Array.prototype, k]), ...["at", "findLast", "findLastIndex", "toSorted", "toReversed", "with"].map((k) => [typed, k]), [Object, "hasOwn"], [Object, "groupBy"], [globalThis, "structuredClone"]];
+  const recent = [
+    [Math, "sumPrecise"], [Math, "f16round"], [String.prototype, "replaceAll"], [String.prototype, "at"], [String.prototype, "isWellFormed"], [String.prototype, "toWellFormed"],
+    ...["at", "findLast", "findLastIndex", "toSorted", "toReversed", "toSpliced", "with"].map((k) => [Array.prototype, k]),
+    ...["at", "findLast", "findLastIndex", "toSorted", "toReversed", "with"].map((k) => [typed, k]),
+    [Uint8Array, "fromBase64"], [Uint8Array, "fromHex"], [Uint8Array.prototype, "toBase64"], [Uint8Array.prototype, "toHex"], [Uint8Array.prototype, "setFromBase64"], [Uint8Array.prototype, "setFromHex"],
+    [Object, "hasOwn"], [Object, "groupBy"], [Map, "groupBy"], [Promise, "withResolvers"], [Promise, "try"], [Array, "fromAsync"], [globalThis, "structuredClone"], [RegExp, "escape"], [Error, "isError"],
+    ...["union", "intersection", "difference", "symmetricDifference", "isSubsetOf", "isSupersetOf", "isDisjointFrom"].map((k) => [Set.prototype, k]),
+    ...(globalThis.Iterator ? ["map", "filter", "take", "drop", "flatMap", "reduce", "toArray", "forEach", "some", "every", "find"].map((k) => [globalThis.Iterator.prototype, k]) : []),
+  ];
   const saved = recent.filter(([o, k]) => Object.prototype.hasOwnProperty.call(o, k)).map(([o, k]) => [o, k, Object.getOwnPropertyDescriptor(o, k)]);
   for (const [o, k] of saved) delete o[k];
   Object.defineProperty(Math, "sumPrecise", { value: () => 1234.5, configurable: true, writable: true });
