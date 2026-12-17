@@ -2,7 +2,7 @@
 // This file's version, and the evidence formats it reads. Every release reads every earlier format, so an
 // older record verifies with any newer verifier; a record in a newer format is reported as such.
 const VERIFIER = {
-  version: "1.8.0",
+  version: "1.9.0",
   formats: { agreement: [1, 2, 3, 4, 5, 6, 7], receipt: [1, 2, 3], certificate: [1, 2, 3], card: [1, 2, 3], proof: [1, 2, 3], analytics: [1, 2, 3] },
   repo: "https://github.com/DataHubz/attest-verifier",
   latest: ["https://attest.datahubz.com/attest-verifier/latest.json", "https://raw.githubusercontent.com/DataHubz/attest-verifier/main/latest.json"],
@@ -66,8 +66,8 @@ const L = window.AttestLibs;
 
 // ---- Languages --------------------------------------------------------------------------------------
 // The page speaks English, Spanish (Latin American) and Brazilian Portuguese: the visitor's browser language among the
-// three, a switcher at the top, and, once a record is loaded whose completion details name a language (renderer v4),
-// that language, unless the visitor chose one. Every message is written in English here; src/ui-text.js holds its
+// three, a switcher at the top, and, once a record is loaded whose completion details name a language (renderer v4
+// or v5), that language, unless the visitor chose one. Every message is written in English here; src/ui-text.js holds its
 // translations (window.AttestText), keyed by the English text, with {name} for each value. A message is kept as its
 // key and values until it is shown, so switching languages shows the same results in the other language without
 // checking anything again. A message with no translation shows in English. Only what is shown changes: no check reads
@@ -76,7 +76,7 @@ const LANGS = ["en", "es", "pt-BR"];
 const UI = (typeof window !== "undefined" && window.AttestText) || {};
 let lang = "en";
 let langChosen = false;
-// The note on a copy of a document that isn't clean: in each language, the words renderer v4 prints on such a copy.
+// The note on a copy of a document that isn't clean: in each language, the words renderers v4 and v5 print on such a copy.
 if (L && L.notCleanNotes && L.notCleanNote) for (const l of LANGS) if (l !== "en" && UI[l]) UI[l][L.notCleanNote] = L.notCleanNotes[l];
 /** A message: its English text, with {name} where each value goes (as text, it reads in the page's language). */
 const msg = (key, vars) => ({ key, vars: vars || {}, toString() { return tr(this); } });
@@ -1341,22 +1341,26 @@ async function checkVisiblePages(ev, files, id, wallet) {
 const RENDERER_OF_FORMAT = { 5: "attest.render.v2", 6: "attest.render.v3" };
 /**
  * Renderer v4 (renderer v3's pages in the agreement's language) came after evidence v7: its copies are only ever v7, and
- * a v5 or v6 record that names it fails (its renderer must be its format's).
+ * a v5 or v6 record that names it fails (its renderer must be its format's). So does renderer v5 (renderer v4's pages,
+ * with the audit trail's step for a document unlocked for a signer saying "unlocked").
  */
 const RENDERER_V4 = "attest.render.v4";
-/** v7 (anchors on Base, and a Horizen proof) names no renderer of its own: the anchored details name v2, v3 or v4. */
+const RENDERER_V5 = "attest.render.v5";
+/** The renderers whose details name the language their pages print in. */
+const LOCALE_RENDERERS = [RENDERER_V4, RENDERER_V5];
+/** v7 (anchors on Base, and a Horizen proof) names no renderer of its own: the anchored details name v2, v3, v4 or v5. */
 function rendererOfEvidence(ev, format) {
   if (format < 7) return RENDERER_OF_FORMAT[format];
   let d = null;
   try { d = JSON.parse(ev.details); } catch {}
-  return d && [...Object.values(RENDERER_OF_FORMAT), RENDERER_V4].includes(d.renderer) ? d.renderer : null;
+  return d && [...Object.values(RENDERER_OF_FORMAT), ...LOCALE_RENDERERS].includes(d.renderer) ? d.renderer : null;
 }
 /**
- * The language the details name for the pages: renderer v4's details may name "en", "es" or "pt-BR" (none is English);
- * any other value, or a language in the details of renderer v2 or v3 (which print only English and never record one),
- * doesn't match what Attest anchors.
+ * The language the details name for the pages: renderer v4's and v5's details may name "en", "es" or "pt-BR" (none is
+ * English); any other value, or a language in the details of renderer v2 or v3 (which print only English and never
+ * record one), doesn't match what Attest anchors.
  */
-const detailsLocaleOk = (d) => (d.renderer === RENDERER_V4 ? d.locale === undefined || LANGS.includes(d.locale) : !Object.prototype.hasOwnProperty.call(d, "locale"));
+const detailsLocaleOk = (d) => (LOCALE_RENDERERS.includes(d.renderer) ? d.locale === undefined || LANGS.includes(d.locale) : !Object.prototype.hasOwnProperty.call(d, "locale"));
 
 /**
  * Protocol v5 (agreement evidence v5 and v6): statements v3 name each signer by a salted commitment, never an email;
@@ -1404,7 +1408,8 @@ async function verifyAgreementV5(ev, files, format) {
   const commitments = signers.map((s) => s.commitment).sort().join("\n");
   const detailsOk = details && canonicalJson(details) === ev.details && isHex64(details.trailSha256) && details.renderer === renderer && detailsLocaleOk(details) && Array.isArray(details.signers) && [...details.signers].sort().join("\n") === commitments && Array.isArray(details.fields) && details.fields.every((f) => Array.isArray(f) && f.length === 8 && details.signers.includes(f[7]));
   if (!detailsOk) add("bad", "The completion details don't match this agreement", "They name other signers, or aren't in the form Attest anchors.");
-  // Pages printed in Spanish or Portuguese (renderer v4): this page follows their language, unless the visitor chose one.
+  // Pages printed in Spanish or Portuguese (renderer v4 or v5): this page follows their language, unless the visitor
+  // chose one.
   if (detailsOk && typeof details.locale === "string") recordLang(details.locale);
   // The audit trail, which the details name by its SHA-256 (a signed copy carries it; the certificate doesn't).
   let trail = null;
@@ -1506,7 +1511,7 @@ const remadeFrom = (variant, renderer) =>
 const notCleanNote = () => (L && L.notCleanNote) || "";
 
 /**
- * A v5 or v6 signed copy's visible pages must be exactly what its renderer (v2, v3 or v4) makes from the original
+ * A v5 or v6 signed copy's visible pages must be exactly what its renderer (v2, v3, v4 or v5) makes from the original
  * document, the completion details, every signer's entries and name, the signed state and its anchor transaction. A
  * party's browser made them when it sealed the copy; this page makes them again and compares every byte. Returns
  * whether the document isn't clean for renderer v3 (its copy's pages may look different in some PDF readers).

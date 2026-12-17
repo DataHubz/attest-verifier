@@ -11,11 +11,13 @@ import { p256 } from "@noble/curves/p256";
 // Horizen proofs (src/horizen-proof.mts, byte for byte the archive's own proof.mts), with Keccak-256 from @noble/hashes.
 import { keccak_256 } from "@noble/hashes/sha3";
 import * as horizenProof from "./horizen-proof.mts";
-// Renderers v2, v3 and v4 re-make a signed copy's visible pages; the certificate fonts they embed travel with them.
+// Renderers v2, v3, v4 and v5 re-make a signed copy's visible pages; the certificate fonts they embed travel with them.
 import { renderV2, RENDERER_V2 } from "./renderer/v2.ts";
 import { renderV3, RENDERER_V3, documentProblemsV3, NOT_CLEAN_NOTE } from "./renderer/v3.ts";
 // Renderer v4: renderer v3's pages in the agreement's language (the completion details' `locale`).
 import { renderV4, RENDERER_V4, documentProblemsV4, NOT_CLEAN_NOTES, LOCALES_V4 } from "./renderer/v4.ts";
+// Renderer v5: renderer v4's pages, with the audit trail's step for a document unlocked for a signer saying "unlocked".
+import { renderV5, RENDERER_V5, documentProblemsV5 } from "./renderer/v5.ts";
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFRef, decodePDFRawStream } from "pdf-lib";
 import instrumentSans400 from "./fonts/instrument-sans-400.ttf";
 import instrumentSans600 from "./fonts/instrument-sans-600.ttf";
@@ -99,13 +101,15 @@ window.AttestLibs = {
     [RENDERER_V2]: (input) => renderV2({ ...input, fonts: { sans: instrumentSans400, bold: instrumentSans600, mono: jetbrainsMono400 } }),
     [RENDERER_V3]: (input) => renderV3({ ...input, fonts: { sans: instrumentSans400, bold: instrumentSans600, mono: jetbrainsMono400, noto: notoSans400, notoBold: notoSans700 } }),
     [RENDERER_V4]: (input) => renderV4({ ...input, fonts: { sans: instrumentSans400, bold: instrumentSans600, mono: jetbrainsMono400, noto: notoSans400, notoBold: notoSans700 } }),
+    [RENDERER_V5]: (input) => renderV5({ ...input, fonts: { sans: instrumentSans400, bold: instrumentSans600, mono: jetbrainsMono400, noto: notoSans400, notoBold: notoSans700 } }),
   },
   // Whether a document is clean for renderer v3 (its copy shows exactly what pdf.js showed the signer, in every reader
-  // Attest tests; renderer v4 has the same check), and the sentence a copy of one that isn't carries, in each language.
-  cleanCheck: { [RENDERER_V3]: async (original) => (await documentProblemsV3(original)).length === 0, [RENDERER_V4]: async (original) => (await documentProblemsV4(original)).length === 0 },
+  // Attest tests; renderers v4 and v5 have the same check), and the sentence a copy of one that isn't carries, in each
+  // language (renderer v5's notes are v4's).
+  cleanCheck: { [RENDERER_V3]: async (original) => (await documentProblemsV3(original)).length === 0, [RENDERER_V4]: async (original) => (await documentProblemsV4(original)).length === 0, [RENDERER_V5]: async (original) => (await documentProblemsV5(original)).length === 0 },
   notCleanNote: NOT_CLEAN_NOTE,
   notCleanNotes: NOT_CLEAN_NOTES,
-  // The languages renderer v4 prints in, as completion details name them.
+  // The languages renderers v4 and v5 print in, as completion details name them.
   locales: LOCALES_V4,
   circuits: {
     agreement_membership: agreementMembership,

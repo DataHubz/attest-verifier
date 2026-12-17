@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.9.0 (2026-12-17)
+
+The audit trail says "unlocked": renderer v5.
+
+- Renderer v5 (`attest.render.v5`, `src/renderer/v5.ts`, byte for byte the one Attest's app seals with): renderer v4's pages, with one step of the audit trail in new words. The step for a document unlocked for a signer (`access_granted`), which renderer v4 prints as "Document released to {who}, end-to-end encrypted", «Entregado a {who}, cifrado de extremo a extremo» and "Liberado para {who}, criptografado de ponta a ponta", says what Attest's app calls it: "Document unlocked for {who}, end-to-end encrypted", «Documento desbloqueado para {who}, cifrado de extremo a extremo» and "Documento desbloqueado para {who}, criptografado de ponta a ponta". Every other word, the dates, the layout, the fonts, the document check and its protection are renderer v4's, so v5's pages differ from v4's only on an audit trail page that prints that step.
+- Its copies and certificates carry evidence v7, as renderer v4's do, re-made with the renderer the anchored details name. A v5 or v6 record that names renderer v5 fails. The details' `locale` must be one of the three for renderers v4 and v5, and absent for renderers v2 and v3.
+- Renderers v2, v3 and v4 are unchanged: an agreement completed with any of them verifies here exactly as in 1.8.0.
+- `npm test` also renders renderer v5's fixtures (`test/renderer/v5/`, renderer v4's cases with details naming v5) in English, Spanish and Portuguese to the exact bytes Attest's app makes, again without the built-ins newer than ES2020; renders each with renderer v4 too and checks that the cases whose audit trail prints no `access_granted` step are v4's exact bytes, and that the others draw everything as v4 does but that step, in v5's words; checks that v5's tables are v4's but for that step, that every character of the audit trail is printable, and that a language Attest doesn't print is refused. Renderer v4's fixtures (`test/renderer/v4/`) are regenerated from the app's current cases (fields from the 132 by 36 point minimum); renderer v4 itself is unchanged.
+
+Attest serves this release, and completes agreements with renderer v5, only once its build is anchored by Attest's platform organization: until then it serves 1.8.0 and completes with renderer v4.
+
 ## 1.8.0 (2026-12-13)
 
 Signed copies in Spanish and Brazilian Portuguese: renderer v4, and this verifier in English, Spanish and Portuguese.

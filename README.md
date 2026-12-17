@@ -40,7 +40,7 @@ shasum -a 256 attest-verifier.html
 npm test
 ```
 
-`npm test` cross-checks the Groth16 code against snarkjs, runs the signed-copy structure corpus in `test/structure/` (genuine copies, documents with names and attachments of their own, and one forged file per attack), and renders the fixtures in `test/renderer/` (renderer v2), `test/renderer/v3/` (renderer v3) and `test/renderer/v4/` (renderer v4, in English, Spanish and Brazilian Portuguese) to the exact bytes Attest's app makes, every document among them getting a copy, clean or not.
+`npm test` cross-checks the Groth16 code against snarkjs, runs the signed-copy structure corpus in `test/structure/` (genuine copies, documents with names and attachments of their own, and one forged file per attack), and renders the fixtures in `test/renderer/` (renderer v2), `test/renderer/v3/` (renderer v3), `test/renderer/v4/` (renderer v4, in English, Spanish and Brazilian Portuguese) and `test/renderer/v5/` (renderer v5, in the same three languages) to the exact bytes Attest's app makes, every document among them getting a copy, clean or not.
 
 The build is reproducible: the same sources and lockfile produce the same bytes, so the fingerprint matches the release's.
 

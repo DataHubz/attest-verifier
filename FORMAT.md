@@ -256,6 +256,14 @@ Signed copies and certificates of agreements completed with renderer v4, from it
 
 The verifier shows its own results in the visitor's choice of English, Spanish or Portuguese, and follows the language a loaded record's details name unless the visitor chose one; no check reads the language it shows.
 
+## Renderer v5 (`attest.render.v5`): the audit trail says "unlocked"
+
+Signed copies and certificates of agreements completed with renderer v5, from its release (verifier 1.9.0) on. Their evidence is always format v7, as renderer v4's is; a v5 or v6 record that names renderer v5 fails.
+
+**Details.** As renderer v4's, with renderer `attest.render.v5`: `locale` is `"en"`, `"es"` or `"pt-BR"`, or absent (English), and check 8 holds renderer v5's details to the same rule as v4's.
+
+**Pages.** Check 10 re-makes the pages with `src/renderer/v5.ts`. Renderer v5 is renderer v4 with one change, in its tables (`TEXT_V5`): the audit trail's step for a document unlocked for a signer (`access_granted`) reads "Document unlocked for {who}, end-to-end encrypted", "Documento desbloqueado para {who}, cifrado de extremo a extremo" or "Documento desbloqueado para {who}, criptografado de ponta a ponta" (renderer v4: "Document released to {who}, ...", "Entregado a {who}, ...", "Liberado para {who}, ..."). Everything else is renderer v4's, so pages whose audit trail prints no such step (a copy of the signed pages, the certificate, a trail without one) are renderer v4's exact bytes, and the others differ only in the content of the audit trail page that prints it.
+
 
 ## Format v1 (`attest.agreement_evidence.v1`)
 
@@ -384,7 +392,7 @@ The v3 formats (`attest.receipt_evidence.v3`, `attest.certificate_evidence.v3`, 
 - anchors that may name `chainId` 8453, checked on Base exactly as anchors on Horizen were checked there;
 - an optional member `horizen`, a proof of Attest's registries on Horizen, below.
 
-An agreement v7 record names no renderer of its own: its pages are re-made with the renderer its anchored completion details name (`attest.render.v2`, `attest.render.v3`, or, from verifier 1.8.0, `attest.render.v4`). Its `visibleCopy.chainId` is the chain the pages name (the signed state's anchor chain, or the chain Attest anchored on when the copy was made before that anchor existed): it must be 8453 or 26514 and, when `anchor` is present, equal `anchor.chainId` (26514 when it names none). The renderer is given it as `agreement.anchorChainId`, and the pages name Base for 8453 and Horizen for 26514 (the seal's ring, the "Anchored on" fact, and the anchor step of "How to verify"). For v5 and v6 records the renderer is given no chain: their pages name Horizen, as they always have. Verifiers from 1.7.0 accept an anchor on 8453 or 26514 in any format version.
+An agreement v7 record names no renderer of its own: its pages are re-made with the renderer its anchored completion details name (`attest.render.v2`, `attest.render.v3`, or, from verifier 1.8.0, `attest.render.v4`, or, from verifier 1.9.0, `attest.render.v5`). Its `visibleCopy.chainId` is the chain the pages name (the signed state's anchor chain, or the chain Attest anchored on when the copy was made before that anchor existed): it must be 8453 or 26514 and, when `anchor` is present, equal `anchor.chainId` (26514 when it names none). The renderer is given it as `agreement.anchorChainId`, and the pages name Base for 8453 and Horizen for 26514 (the seal's ring, the "Anchored on" fact, and the anchor step of "How to verify"). For v5 and v6 records the renderer is given no chain: their pages name Horizen, as they always have. Verifiers from 1.7.0 accept an anchor on 8453 or 26514 in any format version.
 
 ## The Horizen proof (`attest.horizen_proof.v1`)
 

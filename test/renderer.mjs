@@ -17,6 +17,11 @@
 // agreement on Base, one before its anchor and without a code, twenty signers and sixty steps), render to the exact
 // bytes Attest's app makes, again without the recent built-ins; their text is in their language only, every character
 // of every language's tables is printable in the font that draws it, and a language Attest doesn't print is refused.
+// Renderer v5 (test/renderer/v5): renderer v4's pages with the audit trail's step access_granted saying "unlocked".
+// Its tables are v4's but for that step; its cases (renderer v4's, with details naming v5) render to the exact bytes
+// Attest's app makes, again without the recent built-ins; each one whose audit trail prints no access_granted step
+// renders to renderer v4's exact bytes, and each one that prints it to other bytes, the step in v5's words and none in
+// v4's; every character is printable, and a language Attest doesn't print is refused.
 import { build } from "esbuild";
 import { readFileSync, rmSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -239,6 +244,127 @@ for (const [version, dir] of [["v2", "test/renderer"], ["v3", "test/renderer/v3"
     for (const [o, k, d] of saved) Object.defineProperty(o, k, d);
   }
   console.log(`renderer v4 without the ${saved.length} built-ins newer than ES2020 this engine has, and a wrong Math.sumPrecise: ${cases.length - old}/${cases.length} byte for byte`);
+  failed += old;
+  total += cases.length;
+}
+
+// ---- Renderer v5 ---------------------------------------------------------------------------------------------
+{
+  const load = async (version) => {
+    const file = path.join(path.dirname(new URL(import.meta.url).pathname), `.renderer-${version}b-${process.pid}.cjs`);
+    await build({ entryPoints: [`src/renderer/${version}.ts`], bundle: true, platform: "node", format: "cjs", outfile: file, logLevel: "error", external: ["pdf-lib", "@pdf-lib/fontkit", "qrcode"] });
+    const mod = require(file);
+    rmSync(file);
+    return mod;
+  };
+  const v4 = await load("v4");
+  const { renderV5, activeContent, TEXT_V5, LOCALES_V5 } = await load("v5");
+  const own = () => ({ sans: new Uint8Array(fonts.sans), bold: new Uint8Array(fonts.bold), mono: new Uint8Array(fonts.mono), noto: new Uint8Array(fonts.noto), notoBold: new Uint8Array(fonts.notoBold) });
+  const inputOf = (c, details) => ({ ...c.input, details: details ?? c.input.details, original: c.input.original === null ? null : new Uint8Array(Buffer.from(c.input.original, "base64")), fonts: own() });
+  const sha = (b) => createHash("sha256").update(b).digest("hex");
+  const { cases } = JSON.parse(readFileSync("test/renderer/v5/cases.json", "utf8"));
+  const expected = JSON.parse(readFileSync("test/renderer/v5/expected.json", "utf8"));
+  const { PDFPage } = require("pdf-lib");
+  const draw = PDFPage.prototype.drawText;
+  const drawing = async (render) => {
+    const drawn = [];
+    PDFPage.prototype.drawText = function (text, options) { drawn.push(String(text)); return draw.call(this, text, options); };
+    try { return { bytes: await render(), drawn }; } finally { PDFPage.prototype.drawText = draw; }
+  };
+  // 1. Its own cases, in each language, and against renderer v4.
+  let bad = 0, sameAsV4 = 0, withStep = 0;
+  const byLocale = {};
+  for (const c of cases) {
+    const five = await drawing(() => renderV5(inputOf(c)));
+    if (sha(five.bytes) !== expected[c.name]) { bad++; console.log(`FAIL v5 ${c.name}: ${sha(five.bytes)}, expected ${expected[c.name]}`); }
+    const left = activeContent(await PDFDocument.load(five.bytes));
+    if (left.length) { bad++; console.log(`FAIL v5 ${c.name}: active content left (${[...new Set(left)].join(", ")})`); }
+    const locale = c.input.details.locale || "en";
+    (byLocale[locale] ??= []).push(five.drawn.join("\n"));
+    const four = await drawing(() => v4.renderV4(inputOf(c, { ...c.input.details, renderer: "attest.render.v4" })));
+    const steps = (c.input.trail || []).filter(([type]) => type === "access_granted").map(([, , who]) => who ?? TEXT_V5[locale].theSender);
+    if (!steps.length) {
+      if (sha(four.bytes) !== sha(five.bytes)) { bad++; console.log(`FAIL v5 ${c.name}: no access_granted step, but other bytes than renderer v4's`); } else sameAsV4++;
+    } else {
+      const oldWords = steps.map((w) => v4.TEXT_V4[locale].events.access_granted(w)), newWords = steps.map((w) => TEXT_V5[locale].events.access_granted(w));
+      const swapped = four.drawn.map((x) => (oldWords.includes(x) ? newWords[oldWords.indexOf(x)] : x));
+      const ok = sha(four.bytes) !== sha(five.bytes) && newWords.every((w) => five.drawn.includes(w)) && !oldWords.some((w) => five.drawn.includes(w)) && swapped.join("\n") === five.drawn.join("\n");
+      if (!ok) { bad++; console.log(`FAIL v5 ${c.name}: the access_granted step isn't the only thing drawn differently from renderer v4`); } else withStep++;
+    }
+  }
+  console.log(`renderer v5: ${cases.length - bad}/${cases.length} cases as expected, in ${Object.keys(byLocale).join(", ")} (${sameAsV4} without an access_granted step are renderer v4's bytes; ${withStep} with one draw everything as v4 does but that step, in v5's words)`);
+  failed += bad;
+  total += cases.length;
+  // 2. Its tables are v4's but for the access_granted step, and every character is printable.
+  const checks = [];
+  const flat = (t) => {
+    const sample = { completionHash: "c".repeat(64), tx: "0x" + "d".repeat(64), chain: "Horizen" };
+    const out = {};
+    for (const [k, v] of Object.entries(t)) {
+      if (typeof v === "string") out[k] = v;
+      else if (k === "events" || k === "unreadable") for (const [e, f] of Object.entries(v)) out[`${k}.${e}`] = typeof f === "function" ? f("Lan Hoàng", true) : String(f);
+      else if (k === "steps") out[k] = JSON.stringify([v(true, "e", sample), v(false, "e", { ...sample, tx: null })]);
+      else if (k === "utc") out[k] = Array.from({ length: 12 }, (_, i) => v("2026", i + 1, 28, "12:00:00")).join("|");
+      else if (k === "day") out[k] = Array.from({ length: 12 }, (_, i) => v("2026", i + 1, 28)).join("|");
+      else if (k === "sealLine") out[k] = v("ATT-0000-0000", "u") + v(null, "u");
+      else if (k === "partiesValue") out[k] = v(1) + v(3);
+      else out[k] = v("x");
+    }
+    return out;
+  };
+  for (const l of LOCALES_V5) {
+    const a = flat(v4.TEXT_V4[l]), b = flat(TEXT_V5[l]);
+    const changed = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => a[k] !== b[k]);
+    checks.push([changed.length === 1 && changed[0] === "events.access_granted", `${l}: renderer v5's words are v4's but for the access_granted step (${changed.join(", ")})`]);
+    checks.push([/desbloquead|unlocked/.test(TEXT_V5[l].events.access_granted("x")), `${l}: the access_granted step says it was unlocked ("${TEXT_V5[l].events.access_granted("{who}")}")`]);
+  }
+  {
+    const { PDFDocument: Doc } = require("pdf-lib");
+    const fontkit = require("@pdf-lib/fontkit");
+    const doc = await Doc.create();
+    doc.registerFontkit(fontkit);
+    const sets = await Promise.all([fonts.sans, fonts.bold, fonts.mono].map(async (b) => new Set((await doc.embedFont(new Uint8Array(b), { subset: true })).getCharacterSet())));
+    for (const l of LOCALES_V5) {
+      const missing = new Set();
+      for (const s of Object.values(TEXT_V5[l].events).map((f) => f("x"))) for (const ch of s) if (!sets.every((set) => set.has(ch.codePointAt(0)))) missing.add(ch);
+      checks.push([missing.size === 0, `${l}: every character of the audit trail's steps is printable in the certificate fonts${missing.size ? ` (not: ${[...missing].join(" | ")})` : ""}`]);
+    }
+  }
+  // 3. A language Attest doesn't print is refused, never guessed.
+  for (const locale of ["fr", "EN", "pt-br", "", null, 1]) {
+    const c = cases.find((x) => x.name.endsWith("lan-pages"));
+    const refused = await renderV5(inputOf(c, { ...c.input.details, locale })).then(() => false, () => true);
+    checks.push([refused, `a language Attest doesn't print (${JSON.stringify(locale)}) is refused`]);
+  }
+  for (const [ok, what] of checks) if (!ok) { failed++; console.log(`FAIL v5: ${what}`); }
+  console.log(`renderer v5, its words: ${checks.filter(([ok]) => ok).length}/${checks.length}`);
+  total += checks.length;
+  // 4. The same bytes in an older engine (as for renderers v3 and v4 above).
+  const typed = Object.getPrototypeOf(Uint8Array.prototype);
+  const recent = [
+    [Math, "sumPrecise"], [Math, "f16round"], [String.prototype, "replaceAll"], [String.prototype, "at"], [String.prototype, "isWellFormed"], [String.prototype, "toWellFormed"],
+    ...["at", "findLast", "findLastIndex", "toSorted", "toReversed", "toSpliced", "with"].map((k) => [Array.prototype, k]),
+    ...["at", "findLast", "findLastIndex", "toSorted", "toReversed", "with"].map((k) => [typed, k]),
+    [Uint8Array, "fromBase64"], [Uint8Array, "fromHex"], [Uint8Array.prototype, "toBase64"], [Uint8Array.prototype, "toHex"], [Uint8Array.prototype, "setFromBase64"], [Uint8Array.prototype, "setFromHex"],
+    [Object, "hasOwn"], [Object, "groupBy"], [Map, "groupBy"], [Promise, "withResolvers"], [Promise, "try"], [Array, "fromAsync"], [globalThis, "structuredClone"], [RegExp, "escape"], [Error, "isError"],
+    ...["union", "intersection", "difference", "symmetricDifference", "isSubsetOf", "isSupersetOf", "isDisjointFrom"].map((k) => [Set.prototype, k]),
+    ...(globalThis.Iterator ? ["map", "filter", "take", "drop", "flatMap", "reduce", "toArray", "forEach", "some", "every", "find"].map((k) => [globalThis.Iterator.prototype, k]) : []),
+  ];
+  const saved = recent.filter(([o, k]) => Object.prototype.hasOwnProperty.call(o, k)).map(([o, k]) => [o, k, Object.getOwnPropertyDescriptor(o, k)]);
+  for (const [o, k] of saved) delete o[k];
+  Object.defineProperty(Math, "sumPrecise", { value: () => 1234.5, configurable: true, writable: true });
+  let old = 0;
+  try {
+    for (const c of cases) {
+      let h;
+      try { h = sha(await renderV5(inputOf(c))); } catch (e) { h = String(e); }
+      if (h !== expected[c.name]) { old++; console.log(`FAIL v5 ${c.name} without recent built-ins: ${h.slice(0, 120)}`); }
+    }
+  } finally {
+    delete Math.sumPrecise;
+    for (const [o, k, d] of saved) Object.defineProperty(o, k, d);
+  }
+  console.log(`renderer v5 without the ${saved.length} built-ins newer than ES2020 this engine has, and a wrong Math.sumPrecise: ${cases.length - old}/${cases.length} byte for byte`);
   failed += old;
   total += cases.length;
 }
