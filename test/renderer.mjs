@@ -316,7 +316,7 @@ for (const [version, dir] of [["v2", "test/renderer"], ["v3", "test/renderer/v3"
     const a = flat(v4.TEXT_V4[l]), b = flat(TEXT_V5[l]);
     const changed = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => a[k] !== b[k]);
     checks.push([changed.length === 1 && changed[0] === "events.access_granted", `${l}: renderer v5's words are v4's but for the access_granted step (${changed.join(", ")})`]);
-    checks.push([/desbloquead|unlocked/.test(TEXT_V5[l].events.access_granted("x")), `${l}: the access_granted step says it was unlocked ("${TEXT_V5[l].events.access_granted("{who}")}")`]);
+    checks.push([/desbloquead|unlocked/i.test(TEXT_V5[l].events.access_granted("x")), `${l}: the access_granted step says it was unlocked ("${TEXT_V5[l].events.access_granted("{who}")}")`]);
   }
   {
     const { PDFDocument: Doc } = require("pdf-lib");

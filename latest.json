@@ -2,7 +2,7 @@
   "version": "1.9.0",
   "released": "2026-12-17",
   "formats": { "agreement": [1, 2, 3, 4, 5, 6, 7], "receipt": [1, 2, 3], "certificate": [1, 2, 3], "card": [1, 2, 3], "proof": [1, 2, 3], "analytics": [1, 2, 3] },
-  "sha256": "5dc917ee448deb7c2b3b44a3cfe60679977f76dc02af331ee95c3dd28048ea89",
+  "sha256": "766158ae91b663a60d02c1c4ab4dc335b5036eaf0cd7fbec6fc673b055131001",
   "url": "https://attest.datahubz.com/attest-verifier/1.9.0.html",
   "source": "https://github.com/DataHubz/attest-verifier/releases/tag/v1.9.0"
 }

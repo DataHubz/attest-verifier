@@ -4,8 +4,9 @@
 //
 // v5 is renderer v4 (src/renderer/v4.ts) with one change: the audit trail's step for a document unlocked for a signer
 // (the event access_granted) says "unlocked", as Attest's app calls that step, in each language: "Document unlocked
-// for {who}, end-to-end encrypted", "Documento desbloqueado para {who}, cifrado de extremo a extremo" and "Documento
-// desbloqueado para {who}, criptografado de ponta a ponta". Everything else is v4's, word for word and byte for byte:
+// for {who}, end-to-end encrypted", "Desbloqueado para {who}, cifrado de extremo a extremo" and "Desbloqueado para
+// {who}, criptografia de ponta a ponta" (short enough for the audit trail's line, as v4's were). Everything else is
+// v4's, word for word and byte for byte:
 // every other word of the tables below, the dates, the layout, the fonts, the document check and its protection. So
 // v5's pages differ from v4's only on an audit trail page that prints that step. Agreements whose completion details
 // name v2, v3 or v4 keep them, unchanged.
@@ -330,7 +331,7 @@ const TEXT: Record<LocaleV5, TextV5> = {
       sent: () => "Enviado para firmar",
       viewed: (w) => `Abierto por ${w}`,
       key_ready: (w) => `${w} configuró su clave`,
-      access_granted: (w) => `Documento desbloqueado para ${w}, cifrado de extremo a extremo`,
+      access_granted: (w) => `Desbloqueado para ${w}, cifrado de extremo a extremo`,
       signed: (w) => `Firmado por ${w} con su propia llave de acceso`,
       declined: (w) => `Rechazado por ${w}`,
       reminded: (w) => `Recordatorio enviado a ${w}`,
@@ -405,7 +406,7 @@ const TEXT: Record<LocaleV5, TextV5> = {
       sent: () => "Enviado para assinatura",
       viewed: (w) => `Aberto por ${w}`,
       key_ready: (w) => `${w} configurou sua chave`,
-      access_granted: (w) => `Documento desbloqueado para ${w}, criptografado de ponta a ponta`,
+      access_granted: (w) => `Desbloqueado para ${w}, criptografia de ponta a ponta`,
       signed: (w) => `Assinado por ${w} com sua própria chave de acesso`,
       declined: (w) => `Recusado por ${w}`,
       reminded: (w) => `Lembrete enviado para ${w}`,
